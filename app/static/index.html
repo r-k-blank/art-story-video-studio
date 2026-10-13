@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Art Story Video Studio</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">LOCAL • REVIEWABLE • FREE-TO-RUN</p>
+          <h1>Art Story Video Studio</h1>
+          <p class="lede">Turn a painting into an English video package—research, script, music brief, captions, and a polished camera move—while you retain the editorial approval.</p>
+          
+          <div class="api-key-box" style="margin-top: 14px; background: rgba(0,0,0,0.03); padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-weight: 600; font-size: 0.85rem; color: var(--text-heading, #1e293b);">🔑 Custom Gemini API Key:</span>
+            <input id="gemini-key-input" type="password" placeholder="Optional: Paste AI Studio Key (AIzaSy...)" style="flex: 1; min-width: 220px; padding: 6px 10px; font-size: 0.85rem; border-radius: 6px; border: 1px solid #cbd5e1;" />
+            <button type="button" id="save-gemini-key-btn" class="secondary-btn" style="padding: 6px 12px; font-size: 0.85rem;">Save Key</button>
+            <span id="gemini-key-status" style="font-size: 0.8rem; opacity: 0.8;">Checking key…</span>
+          </div>
+        </div>
+          <div id="system-status" class="status pending">Checking desktop services…</div>
+      </header>
+
+      <section id="alerts" aria-live="polite"></section>
+
+      <section class="panel intro" id="project-panel">
+        <div class="section-heading">
+          <div><span class="step">1</span><h2>Start with a verified project</h2></div>
+          <button type="button" id="start-fresh-btn" class="secondary-btn" style="margin-left: auto;">✨ New project from scratch</button>
+        </div>
+        <form id="project-form" class="grid-form">
+          <label>Artist / author<input name="artist" required maxlength="160" placeholder="e.g. Vincent van Gogh" /></label>
+          <label>Artwork title <span class="optional">optional but recommended</span><input name="artwork_title" maxlength="220" placeholder="e.g. The Starry Night" /></label>
+          <label class="wide">
+            Requested video &amp; narration length (seconds)
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:6px;">
+              <input type="number" name="requested_seconds" id="requested-seconds-input" min="5" max="600" value="60" step="1" required style="width: 120px; font-weight: 600; font-size: 1rem; padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1;" />
+              <span style="font-size: 0.9rem; font-weight: 500; color: #64748b;">seconds</span>
+              <div class="preset-chips" style="display:flex; gap:6px; flex-wrap:wrap; margin-left: 8px;">
+                <button type="button" class="preset-btn" data-sec="15" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">15s</button>
+                <button type="button" class="preset-btn" data-sec="30" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">30s</button>
+                <button type="button" class="preset-btn" data-sec="45" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">45s</button>
+                <button type="button" class="preset-btn" data-sec="60" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer; font-weight:bold;">60s</button>
+                <button type="button" class="preset-btn" data-sec="90" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">90s</button>
+                <button type="button" class="preset-btn" data-sec="120" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">120s</button>
+                <button type="button" class="preset-btn" data-sec="180" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">3 min</button>
+              </div>
+            </div>
+            <span id="target-words-hint" class="hint" style="margin-top:4px; display:block;">🎯 Target narration speed: ~132 words for 60s video (~2.2 words/sec).</span>
+          </label>
+          <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
+          <label class="wide">Your script manual / editorial instructions<textarea name="manual_notes" rows="4" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
+          <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
+          <button class="primary wide" type="submit">Create project</button>
+        </form>
+      </section>
+
+      <section class="panel recent-projects" id="recent-projects" hidden>
+        <div class="section-heading">
+          <div><h2>Resume an existing local project</h2></div>
+          <p>Your files stay on this computer.</p>
+        </div>
+        <div id="recent-project-list" class="recent-project-list"></div>
+      </section>
+
+      <section id="workspace" hidden>
+        <nav class="project-bar">
+          <span id="project-name">Project</span>
+          <span id="project-id" class="muted"></span>
+          <div style="display:flex; align-items:center; gap:6px; margin-left:16px; background:rgba(0,0,0,0.04); padding:4px 10px; border-radius:8px; border:1px solid rgba(0,0,0,0.08);">
+            <span style="font-size:0.85rem; font-weight:600; color:var(--text-heading, #1e293b);">⏱️ Target:</span>
+            <input id="workspace-duration-input" type="number" min="5" max="600" step="1" value="60" style="width:70px; padding:4px 8px; font-size:0.85rem; font-weight:600; border-radius:6px; border:1px solid #cbd5e1; text-align:center;" />
+            <span style="font-size:0.85rem; font-weight:500; color:#64748b;">sec</span>
+            <button type="button" id="update-duration-btn" class="secondary-btn" style="padding:4px 10px; font-size:0.8rem; height: auto;">Update</button>
+          </div>
+          <div class="project-bar-actions" style="margin-left:auto; display:flex; gap:10px; align-items:center;">
+            <button type="button" id="workspace-new-btn" class="secondary-btn">✨ New Project</button>
+            <button type="button" id="workspace-delete-btn" class="danger-btn">🗑️ Delete Project</button>
+            <a id="research-download" hidden download>Download research JSON</a>
+            <a id="package-download" hidden download>Download package JSON</a>
+          </div>
+        </nav>
+
+        <section class="panel">
+          <div class="section-heading">
+            <div><span class="step">2</span><h2>Image, research, and visual analysis</h2></div>
+            <p>Factual extracts are linked. The model keeps observations separate from facts.</p>
+          </div>
+          <div class="two-column">
+            <div>
+              <label class="dropzone">Artwork image (JPG, PNG, WebP)<input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" /><span id="image-upload-label">Choose image</span></label>
+              <img id="image-preview" class="art-preview" alt="Artwork preview" hidden />
+            </div>
+            <div class="action-card">
+              <label>Vision model (Gemini)<input id="vision-model" value="gemini-2.5-flash" /></label>
+              <button id="research-button" class="primary" disabled>Research &amp; analyze</button>
+              <p class="hint">This calls Wikipedia for background and Gemini for visual analysis. Review source links before publishing.</p>
+            </div>
+          </div>
+          <div id="research-results" class="results" hidden></div>
+        </section>
+
+        <section class="panel" id="script-panel">
+          <div class="section-heading">
+            <div><span class="step">3</span><h2>English script and creative package</h2></div>
+            <p>Generation never substitutes for your editorial approval.</p>
+          </div>
+          <div class="action-row">
+            <label>Text model (Gemini)<input id="text-model" value="gemini-2.5-flash" /></label>
+            <button id="package-button" class="primary" disabled>Create English package</button>
+          </div>
+          <div id="package-results" class="results" hidden></div>
+        </section>
+
+        <section class="panel" id="voice-panel">
+          <div class="section-heading">
+            <div><span class="step">4</span><h2>Voice-over, captions, and final render</h2></div>
+            <p>Generate voice with a tool you choose, then return the audio here. The final video follows the real voice duration.</p>
+          </div>
+          <div class="three-column">
+            <div class="action-card">
+              <label class="dropzone">English voice-over<input id="audio-input" type="file" accept="audio/*" /><span id="audio-upload-label">Upload MP3, WAV, M4A…</span></label>
+              <audio id="audio-preview" controls hidden></audio>
+            </div>
+            <div class="action-card">
+              <label class="dropzone">Licensed music <span class="optional">optional</span><input id="music-input" type="file" accept="audio/*" /><span id="music-upload-label">Upload selected track</span></label>
+              <audio id="music-preview" controls hidden></audio>
+              <div class="music-library-box">
+                <label>Local music library
+                  <select id="music-library-select"><option value="">Loading D:\VideoAI\Music...</option></select>
+                </label>
+                <audio id="music-library-preview" controls hidden></audio>
+                <button type="button" id="use-library-track" disabled>Use selected track</button>
+                <p id="music-library-status" class="hint">Tracks are read locally from D:\VideoAI\Music.</p>
+              </div>
+            </div>
+            <div class="action-card stack">
+              <label>Editing quality
+                <select id="editing-quality">
+                  <option value="draft">Draft — fewer, calmer shots</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="cinematic" selected>Cinematic — semantic director</option>
+                </select>
+              </label>
+              <label>Narration → montage synchronization
+                <select id="edit-sync-mode">
+                  <option value="hybrid" selected>Hybrid voice sync — recommended</option>
+                  <option value="regenerate">Regenerate montage from voice</option>
+                  <option value="keep_original">Keep original montage</option>
+                </select>
+              </label>
+              <p id="edit-sync-hint" class="hint">Preserves the original shot order, zoom and movement, then snaps shot boundaries to the real spoken phrases.</p>
+              <label class="checkbox"><input id="auto-edit-plan" type="checkbox" disabled /> Regenerate once more at final render</label>
+              <input id="caption-timing-mode" type="hidden" value="script-timing-v1" />
+              <label>Local speech model
+                <select id="speech-model">
+                  <option value="tiny">Tiny (fast preview)</option>
+                  <option value="small" selected>Small (recommended)</option>
+                  <option value="medium">Medium (slower, more accurate)</option>
+                </select>
+              </label>
+              <p class="hint"><strong>Caption timing:</strong> Faster-Whisper aligns the approved script to the real voice-over. The model downloads on first use.</p>
+              <button id="captions-button" disabled>Align voice &amp; generate captions</button>
+              <label class="checkbox"><input id="burn-captions" type="checkbox" checked /> Burn captions into MP4</label>
+              
+              <div id="caption-settings-wrapper" class="caption-settings-box">
+                <div class="caption-settings-grid">
+                  <label>Caption Position
+                    <select id="caption-position">
+                      <option value="adaptive" selected>✨ Auto — avoids the subject</option>
+                      <option value="bottom">⬇️ Bottom (Lower-Third)</option>
+                      <option value="middle">⏹️ Middle (Center)</option>
+                      <option value="top">⬆️ Top</option>
+                    </select>
+                  </label>
+                  <label>Caption Size
+                    <select id="caption-size">
+                      <option value="small">Small (Subtle)</option>
+                      <option value="medium" selected>Medium (Standard)</option>
+                      <option value="large">Large (Bold)</option>
+                      <option value="xlarge">Extra Large (High Visibility)</option>
+                    </select>
+                  </label>
+                  <label>Caption Style
+                    <select id="caption-style">
+                      <option value="cinematic" selected>Cinematic outline</option>
+                      <option value="minimal">Minimal</option>
+                      <option value="boxed">Readable box</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="hint">Auto uses short, voice-aligned phrases and moves them away from the detail currently shown.</p>
+              </div>
+
+              <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
+              <button id="render-button" class="primary" disabled>Render final MP4</button>
+            </div>
+          </div>
+          <div id="render-results" class="results" hidden></div>
+        </section>
+      </section>
+    </main>
+    <template id="source-template"><article class="source"><a target="_blank" rel="noreferrer"></a><p></p></article></template>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

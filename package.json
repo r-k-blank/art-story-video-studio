@@ -1,0 +1,30 @@
+{
+  "name": "art-story-video-studio",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js",
+    "build:desktop-server": "esbuild server.ts --bundle --platform=node --format=cjs --outfile=dist/server.bundle.cjs",
+    "desktop:prepare": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./prepare-desktop.ps1",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build --bundles nsis",
+    "start": "node dist/server.js",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^2.17.0",
+    "@tauri-apps/api": "^2.12.3",
+    "express": "^4.21.2",
+    "multer": "^2.0.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.2",
+    "@types/express": "^4.17.21",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^20.12.7",
+    "esbuild": "^0.20.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5"
+  }
+}

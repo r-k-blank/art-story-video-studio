@@ -1,0 +1,202 @@
+import unittest
+
+from art_engine.audio_alignment import _align_script, _make_cues
+from art_engine.camera_renderer import _minimum_jerk, build_camera_path
+from art_engine.editorial_planner import plan_edit
+from art_engine.image_analysis import _recommended_zoom, _safe_zoom
+import numpy as np
+
+
+class AudioAlignmentTests(unittest.TestCase):
+    def test_script_words_keep_recognised_timing(self):
+        recognised = [
+            {"word": "Hello", "start": 0.1, "end": 0.4, "probability": 0.9},
+            {"word": "world", "start": 0.5, "end": 0.9, "probability": 0.8},
+        ]
+        words = _align_script("Hello world.", recognised)
+        self.assertEqual(len(words), 2)
+        self.assertAlmostEqual(words[0]["start"], 0.1)
+        self.assertAlmostEqual(words[-1]["end"], 0.9)
+
+    def test_cues_end_on_sentence_boundary(self):
+        words = [
+            {"word": "One", "start": 0.0, "end": 0.3, "confidence": 1.0},
+            {"word": "sentence.", "start": 0.3, "end": 0.8, "confidence": 1.0},
+            {"word": "Next", "start": 1.0, "end": 1.4, "confidence": 1.0},
+        ]
+        cues = _make_cues(words)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0]["text"], "One sentence.")
+
+    def test_cues_remain_readable_on_mobile_video(self):
+        words = [
+            {"word": word, "start": index * 0.3, "end": (index + 1) * 0.3, "confidence": 1.0}
+            for index, word in enumerate("John William Waterhouse's The Magic Circle captivates every viewer".split())
+        ]
+        cues = _make_cues(words)
+        self.assertTrue(all(len(cue["text"]) <= 42 for cue in cues))
+        self.assertTrue(all(len(cue["text"].split()) <= 6 for cue in cues))
+
+
+class CropSafetyTests(unittest.TestCase):
+    def test_safe_zoom_is_bounded(self):
+        self.assertGreaterEqual(_safe_zoom(0.5, 0.4, 9 / 16), 1.0)
+        self.assertLessEqual(_safe_zoom(0.05, 0.05, 16 / 9), 3.2)
+
+    def test_action_crop_keeps_more_context_than_maximum_safe_zoom(self):
+        zoom, quality = _recommended_zoom(0.25, 0.18, 9 / 16, 0.9, "action")
+        self.assertLess(zoom, _safe_zoom(0.25, 0.18, 9 / 16))
+        self.assertGreater(quality, 0.8)
+
+
+class CameraPathTests(unittest.TestCase):
+    def test_minimum_jerk_has_stationary_endpoints(self):
+        self.assertEqual(_minimum_jerk(0), 0)
+        self.assertEqual(_minimum_jerk(1), 1)
+        self.assertAlmostEqual(_minimum_jerk(0.5), 0.5)
+
+    def test_path_is_continuous_and_settles(self):
+        path, report = build_camera_path({
+            "fps": 60,
+            "duration": 4,
+            "beats": [
+                {"start_seconds": 0, "end_seconds": 2, "x": 0.4, "y": 0.5, "zoom": 1.4, "edit_instruction": "smooth_focus"},
+                {"start_seconds": 2, "end_seconds": 4, "x": 0.6, "y": 0.4, "zoom": 1.2, "edit_instruction": "smooth_focus"},
+            ],
+        })
+        self.assertEqual(len(path), 240)
+        self.assertEqual(report["border_exposure_frames"], 0)
+        self.assertGreater(report["moving_frame_ratio"], 0.9)
+        self.assertLess(report["max_normalized_jerk"], 0.08)
+        self.assertLessEqual(report["longest_static_seconds"], 0.8)
+
+    def test_continuous_reframe_has_no_internal_stop(self):
+        path, _ = build_camera_path({
+            "fps": 60,
+            "duration": 6,
+            "beats": [
+                {"start_seconds": 0, "end_seconds": 6, "x": 0.72, "y": 0.28,
+                 "zoom": 2.1, "edit_instruction": "continuous_reframe"},
+            ],
+        })
+        speed = np.linalg.norm(np.diff(path, axis=0), axis=1)
+        # Ignore only the exact outer endpoints. A camera travelling toward a
+        # detail must not brake to zero at hidden entry/travel/settle seams.
+        self.assertGreater(float(speed[5:-5].min()), 1e-5)
+
+    def test_manual_macro_zoom_allows_five_x(self):
+        path, report = build_camera_path({
+            "fps": 60,
+            "duration": 3,
+            "beats": [
+                {"start_seconds": 0, "end_seconds": 3, "x": 0.5, "y": 0.5,
+                 "zoom": 5.0, "edit_instruction": "micro_push"},
+            ],
+        })
+        self.assertGreaterEqual(float(path[:, 2].max()), 4.99)
+        self.assertLessEqual(float(path[:, 2].max()), 5.0)
+        self.assertEqual(report["border_exposure_frames"], 0)
+
+    def test_cut_to_full_view_does_not_freeze(self):
+        _, report = build_camera_path({
+            "fps": 60, "duration": 8,
+            "beats": [
+                {"start_seconds": 0, "end_seconds": 4, "x": .35, "y": .45,
+                 "zoom": 1.8, "edit_instruction": "slow_push"},
+                {"start_seconds": 4, "end_seconds": 8, "x": .5, "y": .5,
+                 "zoom": 1.0, "edit_instruction": "motivated_cut"},
+            ],
+        })
+        self.assertGreater(report["moving_frame_ratio"], .9)
+        self.assertLessEqual(report["longest_static_seconds"], .8)
+
+    def test_ai_plan_missing_hook_pose_is_repaired(self):
+        _, report = build_camera_path({
+            "fps": 60, "duration": 6,
+            "beats": [{"start_seconds": 0, "end_seconds": 6, "x": .43, "y": .39,
+                       "zoom": 1.982, "edit_instruction": "hook_reveal"}],
+        })
+        self.assertGreater(report["moving_frame_ratio"], .9)
+        self.assertLessEqual(report["longest_static_seconds"], .8)
+
+    def test_one_x_pan_without_distinct_start_is_repaired(self):
+        _, report = build_camera_path({
+            "fps": 60, "duration": 5,
+            "beats": [{"start_seconds": 0, "end_seconds": 5, "x": .65, "y": .70,
+                       "path_from_x": .65, "path_from_y": .70, "zoom": 1.0,
+                       "edit_instruction": "guided_pan"}],
+        })
+        self.assertGreater(report["moving_frame_ratio"], .9)
+        self.assertLessEqual(report["longest_static_seconds"], .8)
+
+
+class EditorialPlannerTests(unittest.TestCase):
+    def test_multimodal_director_plan_preserves_zoom_contrast_and_real_cuts(self):
+        regions = [
+            {"id": "region-overview", "label": "Full scene", "anchor_x": .5, "anchor_y": .5,
+             "safe_zoom_vertical": 1, "recommended_zoom_vertical": 1, "confidence": 1,
+             "quality_score": 1, "kind": "composition"},
+            {"id": "figure", "label": "Figure", "anchor_x": .38, "anchor_y": .42,
+             "safe_zoom_vertical": 2.0, "recommended_zoom_vertical": 1.7, "confidence": .9,
+             "quality_score": .9, "kind": "object"},
+            {"id": "wand", "label": "Hand, wand and contact point", "anchor_x": .35, "anchor_y": .58,
+             "action_point_x": .18, "action_point_y": .9, "safe_zoom_vertical": 2.4,
+             "recommended_zoom_vertical": 2.05, "confidence": .92, "quality_score": .94,
+             "kind": "action"},
+        ]
+        shots = [
+            {"start_seconds": 0, "end_seconds": 4, "region_id": "figure", "shot_size": "close",
+             "motion": "hook_reveal", "transition": "continuous", "reason": "Open on her face."},
+            {"start_seconds": 4, "end_seconds": 8, "region_id": "region-overview", "shot_size": "wide",
+             "motion": "slow_pullback", "transition": "hard_cut", "reason": "Establish the scene."},
+            {"start_seconds": 8, "end_seconds": 13, "region_id": "wand", "shot_size": "medium",
+             "motion": "action_track", "transition": "continuous", "reason": "Track the wand to the ground."},
+            {"start_seconds": 13, "end_seconds": 17, "region_id": "wand", "shot_size": "macro",
+             "motion": "micro_push", "transition": "hard_cut", "reason": "Reveal the contact point."},
+            {"start_seconds": 17, "end_seconds": 22, "region_id": "figure", "shot_size": "medium",
+             "motion": "slow_push", "transition": "continuous", "reason": "Return to her gesture."},
+            {"start_seconds": 22, "end_seconds": 26, "region_id": "region-overview", "shot_size": "wide",
+             "motion": "slow_pullback", "transition": "continuous", "reason": "Conclude on the whole image."},
+        ]
+        result = plan_edit({"duration": 26, "format": "vertical", "quality_preset": "cinematic",
+                            "cues": [], "regions": regions, "beats": [],
+                            "director_plan": {"overall_strategy": "contrast", "shots": shots}})
+        self.assertEqual(result["report"]["planner"], "gemini-hybrid-editor-v4")
+        self.assertGreaterEqual(result["report"]["cuts"], 2)
+        self.assertGreaterEqual(len({round(beat["zoom"], 1) for beat in result["beats"]}), 3)
+        action = next(beat for beat in result["beats"] if beat["edit_instruction"] == "action_track")
+        self.assertAlmostEqual(action["x"], .18)
+        self.assertAlmostEqual(action["y"], .9)
+
+    def test_global_plan_has_healthy_pacing_and_no_static_holds(self):
+        regions = [
+            {"id": "region-overview", "label": "Full scene", "anchor_x": .5, "anchor_y": .5,
+             "safe_zoom_vertical": 1, "recommended_zoom_vertical": 1, "confidence": 1,
+             "quality_score": 1, "kind": "composition", "keywords": ["scene", "landscape"]},
+            {"id": "figure", "label": "Central figure and face", "anchor_x": .35, "anchor_y": .4,
+             "safe_zoom_vertical": 2, "recommended_zoom_vertical": 1.7, "confidence": .9,
+             "quality_score": .9, "kind": "object", "keywords": ["figure", "face"]},
+            {"id": "torch", "label": "Raised torch and flame", "anchor_x": .58, "anchor_y": .25,
+             "action_point_x": .6, "action_point_y": .18, "safe_zoom_vertical": 2.2,
+             "recommended_zoom_vertical": 1.9, "confidence": .92, "quality_score": .9,
+             "kind": "action", "keywords": ["torch", "flame", "raises"]},
+        ]
+        cues = [
+            {"start": 0, "end": 2.5, "text": "A figure raises a torch."},
+            {"start": 2.8, "end": 6.3, "text": "The flame lights her face."},
+            {"start": 6.7, "end": 11.0, "text": "Behind her the landscape falls into shadow."},
+            {"start": 11.4, "end": 16.0, "text": "She points the torch toward the horizon."},
+            {"start": 16.5, "end": 21.0, "text": "The contrast creates a feeling of tension."},
+            {"start": 21.4, "end": 26.0, "text": "Finally the complete scene is revealed."},
+        ]
+        result = plan_edit({"duration": 26, "format": "vertical", "quality_preset": "cinematic",
+                            "cues": cues, "regions": regions, "beats": []})
+        self.assertTrue(result["report"]["quality_passed"])
+        self.assertGreaterEqual(result["report"]["shots"], 5)
+        self.assertTrue(all(beat["edit_instruction"] not in {"hold", "static"} for beat in result["beats"]))
+        self.assertEqual(result["beats"][0]["start_seconds"], 0)
+        self.assertEqual(result["beats"][-1]["end_seconds"], 26)
+
+
+if __name__ == "__main__":
+    unittest.main()

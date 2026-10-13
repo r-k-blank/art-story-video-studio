@@ -1,0 +1,8 @@
+{
+  "name": "Art Story Video Studio",
+  "description": "Turn paintings into video packages with research, scripts, music briefs, captions, and camera movement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
