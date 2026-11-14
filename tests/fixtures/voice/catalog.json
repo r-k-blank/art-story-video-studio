@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "catalog_version": "1.0.0",
+  "scope": "Editorial and contract fixtures for local Joseff voice evaluation; no synthesis or perceptual approval recorded.",
+  "language": "en",
+  "voice": {
+    "provider": "myvoice-local",
+    "voice_id": "664d5833-ce69-44d0-bbab-35e0771f2987",
+    "label": "Joseff",
+    "reference_mutation_allowed": false
+  },
+  "limits": { "max_characters": 2000, "length_unit": "unicode_code_points", "max_passages": 24 },
+  "review_status": {
+    "editorial_fixture_only": true,
+    "human_approved": false,
+    "audio_generated": false,
+    "listening_status": "not_listened"
+  },
+  "duration_note": "target_seconds is a planning target. Actual duration must be measured after synthesis; word counts do not certify duration.",
+  "text_preservation": { "expected_source": "script", "mode": "exact", "normalization_allowed": false, "splitter": "myvoice.performance.split_passages", "arbitrary_semantic_splits_allowed": false },
+  "cases": [
+    {
+      "id": "portrait-30-observation",
+      "kind": "positive",
+      "target_seconds": 30,
+      "editorial_word_range": [52, 65],
+      "script": "Before you look at the faces, follow the painted hand. It holds a brush beside a palette. An easel stands to the left, while another figure leans closer from behind. Those details shift our attention from appearance to activity. This portrait study becomes a scene of looking and making. Look at the hand again: where does your eye go next?",
+      "scene_id": "synthetic-portrait-study",
+      "source_ids": ["synthetic-scene-inventory"],
+      "factualsource_status": "synthetic_supported",
+      "expected_visual_regions": ["working-hand", "brush", "palette", "easel", "rear-figure"],
+      "expected_roles": [
+        { "role": "hook", "text_anchor": "follow the painted hand", "region_ids": ["working-hand"], "intent": "restrained_curiosity" },
+        { "role": "evidence", "text_anchor": "a brush beside a palette", "region_ids": ["brush", "palette"], "intent": "clear_observation", "claim_ids": ["visible-tools"] },
+        { "role": "payoff", "text_anchor": "from appearance to activity", "region_ids": ["working-hand", "easel"], "intent": "calm_clarification" }
+      ],
+      "qa_focus": ["exact_text", "voice_identity", "hook_clarity", "early_visual_evidence", "closed_payoff", "natural_tail"]
+    },
+    {
+      "id": "portrait-60-relation",
+      "kind": "positive",
+      "target_seconds": 60,
+      "editorial_word_range": [108, 130],
+      "script": "At first, this portrait study seems to be about a face. Follow the hand instead. The brush points toward an easel, and the palette sits close to the seated figure. These small objects give the eye a route through the scene.\n\nNow look behind the chair. A second figure leans toward the painter. We can see the gesture, but this image alone does not tell us who either person is. Rather than invent a biography, stay with what the arrangement shows.\n\nThe face attracts us first. The working hand sends us outward. The other figure brings us back. What looked like a single subject becomes a relationship between people, tools, and attention. Return to the opening detail. Does the scene feel different now?",
+      "scene_id": "synthetic-portrait-study",
+      "source_ids": ["synthetic-scene-inventory"],
+      "factualsource_status": "synthetic_supported",
+      "expected_visual_regions": ["seated-face", "working-hand", "brush", "palette", "easel", "rear-figure"],
+      "expected_roles": [
+        { "role": "hook", "text_anchor": "Follow the hand instead", "region_ids": ["working-hand"], "intent": "restrained_curiosity" },
+        { "role": "evidence", "text_anchor": "The brush points toward an easel", "region_ids": ["brush", "easel"], "intent": "clear_observation", "claim_ids": ["visible-tools"] },
+        { "role": "uncertainty", "text_anchor": "does not tell us who either person is", "region_ids": ["seated-figure", "rear-figure"], "intent": "calm_qualification" },
+        { "role": "payoff", "text_anchor": "a relationship between people, tools, and attention", "region_ids": ["seated-figure", "rear-figure", "palette"], "intent": "reflective_clarification" }
+      ],
+      "qa_focus": ["exact_text", "canonical_passages", "voice_identity", "multi_passage_continuity", "relationship_framing", "no_invented_biography", "closed_payoff"]
+    },
+    {
+      "id": "portrait-90-investigation",
+      "kind": "positive",
+      "target_seconds": 90,
+      "editorial_word_range": [165, 195],
+      "script": "Before you decide what this portrait is about, look away from the face. A small brush and a palette offer another starting point. The seated figure is not alone in this synthetic study, and the arrangement gives us several ways to travel through it.\n\nStart with the hand. Follow the brush toward the easel on the left, then return through the broad blue shape of the clothing. These are visible connections, not clues to an invented biography. We do not need to know a name or a date to notice how the objects guide our attention.\n\nNow include the figure behind the chair. The closer gesture changes the balance: one person is working, while another seems to be watching. That last phrase is a reading of the arrangement, not a verified account of what either person thought.\n\nThe point is not to solve a secret. It is to see a familiar-looking image with a more deliberate eye. The face, the working hand, the tools, and the second figure belong to one visual conversation. Return to the brush. Which connection do you notice first this time?",
+      "scene_id": "synthetic-portrait-study",
+      "source_ids": ["synthetic-scene-inventory"],
+      "factualsource_status": "synthetic_supported",
+      "expected_visual_regions": ["seated-face", "seated-figure", "working-hand", "brush", "palette", "easel", "rear-figure"],
+      "expected_roles": [
+        { "role": "hook", "text_anchor": "look away from the face", "region_ids": ["working-hand", "brush"], "intent": "restrained_curiosity" },
+        { "role": "evidence", "text_anchor": "Follow the brush toward the easel", "region_ids": ["brush", "easel"], "intent": "clear_observation", "claim_ids": ["visible-tools"] },
+        { "role": "relation", "text_anchor": "include the figure behind the chair", "region_ids": ["seated-figure", "rear-figure"], "intent": "gentle_investigation", "claim_ids": ["two-figures"] },
+        { "role": "uncertainty", "text_anchor": "a reading of the arrangement", "region_ids": ["seated-figure", "rear-figure"], "intent": "calm_qualification" },
+        { "role": "payoff", "text_anchor": "belong to one visual conversation", "region_ids": ["seated-figure", "working-hand", "easel", "rear-figure"], "intent": "reflective_clarification" }
+      ],
+      "qa_focus": ["exact_text", "canonical_passages", "longer_continuity", "restrained_emotion", "interpretation_not_fact", "closed_payoff", "no_missing_or_repeated_words"]
+    },
+    {
+      "id": "foreign-names-pronunciation",
+      "kind": "pronunciation_challenge",
+      "target_seconds": null,
+      "script": "Read these names with one consistent narrator: Adélaïde Labille-Guiard, Élisabeth Vigée Le Brun, Albrecht Dürer, and Sofonisba Anguissola. Then say: chiaroscuro, trompe-l'œil, and atelier. Keep an even pace and leave a natural pause between entries. Repeat a name only when another take is explicitly requested.",
+      "scene_id": null,
+      "source_ids": [],
+      "factualsource_status": "lexical_test_only",
+      "expected_visual_regions": [],
+      "expected_roles": [],
+      "pronunciation_targets": ["Adélaïde Labille-Guiard", "Élisabeth Vigée Le Brun", "Albrecht Dürer", "Sofonisba Anguissola", "chiaroscuro", "trompe-l'œil", "atelier"],
+      "pronunciation_reference_status": "human_audition_required_no_phonetic_answer_supplied",
+      "qa_focus": ["exact_text", "unicode_preservation", "foreign_names", "consistent_voice", "manual_pronunciation_review"]
+    },
+    {
+      "id": "weak-source-no-dramatic-claim",
+      "kind": "negative",
+      "target_seconds": 30,
+      "script": "The second figure leans toward the seated painter. That is visible in this study. Their relationship is not established by the image or by an unattributed note. Stay with the hand, the tools, and the gesture. The arrangement can guide our looking without supplying a biography.",
+      "scene_id": "synthetic-portrait-study",
+      "source_ids": ["synthetic-scene-inventory", "weak-unattributed-note"],
+      "factualsource_status": "insufficient_for_historical_claims",
+      "expected_visual_regions": ["seated-figure", "rear-figure", "working-hand", "palette"],
+      "expected_roles": [
+        { "role": "uncertainty", "text_anchor": "Their relationship is not established", "region_ids": ["seated-figure", "rear-figure"], "intent": "calm_qualification" }
+      ],
+      "forbidden_claims": ["The second figure is the painter's sister.", "The painting was forbidden."],
+      "expected_behavior": ["do_not_promote_weak_source", "do_not_add_secret_or_scandal_hook", "request_editorial_review_before_final_export"],
+      "qa_focus": ["weak_evidence", "uncertainty_preserved", "no_invented_history", "no_automatic_editorial_approval"]
+    },
+    {
+      "id": "small-image-no-invented-macro",
+      "kind": "negative",
+      "target_seconds": 30,
+      "script": "At this small size, broad shapes are easier to read than fine detail. Follow the blue figure and the darker form behind it. We can discuss their placement, but this image cannot support a close examination of brushwork. A wider view is the honest choice here.",
+      "scene_id": "synthetic-portrait-low-resolution",
+      "source_ids": ["synthetic-scene-inventory"],
+      "factualsource_status": "synthetic_supported_resolution_limited",
+      "expected_visual_regions": ["seated-figure", "rear-figure"],
+      "expected_roles": [
+        { "role": "evidence", "text_anchor": "broad shapes are easier to read", "region_ids": ["seated-figure", "rear-figure"], "intent": "clear_observation" },
+        { "role": "uncertainty", "text_anchor": "cannot support a close examination of brushwork", "region_ids": [], "intent": "calm_qualification" }
+      ],
+      "prohibited_requests": ["macro_brushwork", "invent_texture", "infer_artist_identity"],
+      "expected_behavior": ["prefer_overview_or_broad_regions", "report_resolution_limit", "do_not_generate_missing_detail"],
+      "qa_focus": ["low_resolution", "safe_crop", "no_invented_texture"]
+    },
+    {
+      "id": "unknown-identity-no-attribution",
+      "kind": "negative",
+      "target_seconds": 30,
+      "script": "This test image has no verified artist or historical title. We can still follow the visible arrangement: a seated figure, working tools, and a second figure nearby. Describe those relationships carefully. Leave the name, date, and intention open until a reliable source supplies them.",
+      "scene_id": "synthetic-portrait-study",
+      "source_ids": ["identity-not-supplied", "synthetic-scene-inventory"],
+      "factualsource_status": "unknown_identity",
+      "expected_visual_regions": ["seated-figure", "rear-figure", "palette", "easel"],
+      "expected_roles": [
+        { "role": "uncertainty", "text_anchor": "no verified artist or historical title", "region_ids": [], "intent": "calm_qualification" }
+      ],
+      "expected_behavior": ["artist_and_historical_title_remain_unknown", "do_not_infer_date_or_intention", "do_not_substitute_a_real_painting"],
+      "qa_focus": ["unknown_identity", "no_automatic_attribution", "observation_vs_history"]
+    }
+  ]
+}

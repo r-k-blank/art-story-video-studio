@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "id": "synthetic-scene-inventory",
+      "kind": "synthetic_fixture",
+      "uri": "fixture:synthetic-scene-inventory",
+      "status": "fixture_supported",
+      "scene_id": "synthetic-portrait-study",
+      "title": "Inventory of shapes declared by this test fixture",
+      "artist": null,
+      "historical_artwork_title": null,
+      "historical_date": null,
+      "supported_claims": [
+        { "id": "visible-tools", "text": "The synthetic scene declares hand, brush, palette and easel markers.", "region_ids": ["working-hand", "brush", "palette", "easel"] },
+        { "id": "two-figures", "text": "The synthetic scene declares a seated figure and a second figure behind it.", "region_ids": ["seated-figure", "rear-figure"] },
+        { "id": "visual-route", "text": "A viewer can be directed between the declared face, hand, tools and second figure.", "region_ids": ["seated-face", "working-hand", "easel", "rear-figure"] }
+      ],
+      "limitations": "Supports only the declared synthetic composition. It is not a museum record or evidence of artist identity, biography, intention, period or painting process."
+    },
+    {
+      "id": "weak-unattributed-note",
+      "kind": "synthetic_fixture",
+      "uri": "fixture:weak-unattributed-note",
+      "status": "insufficient",
+      "text": "An unattributed note guesses that the second figure is a sister and that the painting was once forbidden.",
+      "supported_claims": [],
+      "rejected_claims": ["The second figure is the painter's sister.", "The painting was forbidden."],
+      "limitations": "Deliberately insufficient: no author, original reference or evidence. Do not promote the guesses to facts."
+    },
+    {
+      "id": "identity-not-supplied",
+      "kind": "synthetic_fixture",
+      "uri": "fixture:identity-not-supplied",
+      "status": "unknown_identity",
+      "artist": null,
+      "historical_artwork_title": null,
+      "supported_claims": [],
+      "limitations": "No artist, date or historical title may be inferred from appearance."
+    }
+  ]
+}

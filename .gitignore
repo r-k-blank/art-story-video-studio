@@ -13,6 +13,9 @@ engine-dist/
 src-tauri/target/
 src-tauri/binaries/
 src-tauri/resources/
+build/downloads/*.exe
+build/downloads/*.sha256
+build/
 .desktop-profile/
 .desktop-launch.log
 .desktop-server.*.log

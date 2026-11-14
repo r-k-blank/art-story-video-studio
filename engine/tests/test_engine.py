@@ -1,13 +1,52 @@
 import unittest
+import tempfile
+from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from pathlib import Path
 
-from art_engine.audio_alignment import _align_script, _make_cues
-from art_engine.camera_renderer import _minimum_jerk, build_camera_path
+from art_engine.audio_alignment import _align_script, _make_cues, align_audio
+from art_engine.camera_renderer import _minimum_jerk, _outro_card, build_camera_path, _camera_affine
 from art_engine.editorial_planner import plan_edit
 from art_engine.image_analysis import _recommended_zoom, _safe_zoom
+from art_engine.camera_framing import region_framing, viewport, crop_fractions
+from art_engine.object_segmentation import segment_object
+import cv2
 import numpy as np
 
 
 class AudioAlignmentTests(unittest.TestCase):
+    def test_auto_device_uses_detected_gpu_and_rejects_silent_audio(self):
+        model = MagicMock()
+        model.transcribe.return_value = (iter([]), SimpleNamespace(language="en", language_probability=1, duration=1))
+        constructor = MagicMock(return_value=model)
+        with patch.dict("sys.modules", {"faster_whisper": SimpleNamespace(WhisperModel=constructor), "ctranslate2": SimpleNamespace(get_cuda_device_count=lambda: 1)}):
+            with self.assertRaisesRegex(ValueError, "No speech"):
+                align_audio("unused.wav", "An approved script", device="auto")
+        self.assertEqual(constructor.call_args.kwargs["device"], "cuda")
+
+    def test_auto_device_recovers_from_gpu_initialization_failure(self):
+        model = MagicMock()
+        model.transcribe.return_value = (iter([]), SimpleNamespace(language="en", language_probability=1, duration=1))
+        constructor = MagicMock(side_effect=[RuntimeError("GPU unavailable"), model])
+        with patch.dict("sys.modules", {"faster_whisper": SimpleNamespace(WhisperModel=constructor), "ctranslate2": SimpleNamespace(get_cuda_device_count=lambda: 1)}):
+            with self.assertRaisesRegex(ValueError, "No speech"):
+                align_audio("unused.wav", "An approved script", device="auto")
+        self.assertEqual(constructor.call_args.kwargs["device"], "cpu")
+
+    def test_auto_device_recovers_from_deferred_gpu_failure(self):
+        gpu = MagicMock()
+        def failed_segments():
+            raise RuntimeError("CUDA library missing during transcription")
+            yield
+        gpu.transcribe.return_value = (failed_segments(), SimpleNamespace())
+        cpu = MagicMock()
+        cpu.transcribe.return_value = (iter([]), SimpleNamespace())
+        constructor = MagicMock(side_effect=[gpu, cpu])
+        with patch.dict("sys.modules", {"faster_whisper": SimpleNamespace(WhisperModel=constructor), "ctranslate2": SimpleNamespace(get_cuda_device_count=lambda: 1)}):
+            with self.assertRaisesRegex(ValueError, "No speech"):
+                align_audio("unused.wav", "An approved script", device="auto")
+        self.assertEqual(constructor.call_args.kwargs["device"], "cpu")
+
     def test_script_words_keep_recognised_timing(self):
         recognised = [
             {"word": "Hello", "start": 0.1, "end": 0.4, "probability": 0.9},
@@ -39,9 +78,34 @@ class AudioAlignmentTests(unittest.TestCase):
 
 
 class CropSafetyTests(unittest.TestCase):
+    def test_art_minds_outro_card_has_requested_canvas_and_visible_branding(self):
+        card = _outro_card(540, 960, "The Magic Circle", "John William Waterhouse", "ART MINDS")
+        self.assertEqual(card.shape, (960, 540, 3))
+        self.assertGreater(float(card.mean()), 4.0)
+
     def test_safe_zoom_is_bounded(self):
         self.assertGreaterEqual(_safe_zoom(0.5, 0.4, 9 / 16), 1.0)
         self.assertLessEqual(_safe_zoom(0.05, 0.05, 16 / 9), 3.2)
+
+
+class ObjectSegmentationTests(unittest.TestCase):
+    def test_guided_mask_is_full_resolution_and_selective(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            image = np.full((240, 320, 3), (45, 45, 45), dtype=np.uint8)
+            cv2.circle(image, (160, 120), 54, (40, 150, 235), -1)
+            image_path = str(Path(temp_dir) / "source.png")
+            mask_path = str(Path(temp_dir) / "mask.png")
+            cv2.imwrite(image_path, image)
+            report = segment_object(
+                image_path, mask_path,
+                {"x": 0.29, "y": 0.21, "width": 0.42, "height": 0.58},
+                [{"x": 0.5, "y": 0.5}], [{"x": 0.05, "y": 0.05}],
+            )
+            mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+            self.assertTrue(report["quality_passed"])
+            self.assertEqual(mask.shape, image.shape[:2])
+            self.assertGreater(int(mask[120, 160]), 240)
+            self.assertEqual(int(mask[10, 10]), 0)
 
     def test_action_crop_keeps_more_context_than_maximum_safe_zoom(self):
         zoom, quality = _recommended_zoom(0.25, 0.18, 9 / 16, 0.9, "action")
@@ -55,6 +119,24 @@ class CameraPathTests(unittest.TestCase):
         self.assertEqual(_minimum_jerk(1), 1)
         self.assertAlmostEqual(_minimum_jerk(0.5), 0.5)
 
+    def test_camera_movement_choices_have_distinct_trajectories(self):
+        modes = [
+            "hook_reveal", "slow_push", "micro_push", "ambient_drift",
+            "continuous_reframe", "guided_pan", "action_track",
+            "motivated_cut", "detail_cut", "slow_pullback",
+        ]
+        signatures = {}
+        for mode in modes:
+            path, _ = build_camera_path({
+                "fps": 30, "duration": 4,
+                "beats": [{"start_seconds": 0, "end_seconds": 4, "x": .62, "y": .4,
+                           "zoom": 2.0, "edit_instruction": mode}],
+            })
+            signatures[mode] = tuple(np.round(path[[0, len(path) // 2, -1]].flatten(), 3))
+        self.assertEqual(len(set(signatures.values())), len(modes))
+        self.assertLess(signatures["slow_push"][2], signatures["slow_push"][-1])
+        self.assertGreater(signatures["slow_pullback"][2], signatures["slow_pullback"][-1])
+
     def test_path_is_continuous_and_settles(self):
         path, report = build_camera_path({
             "fps": 60,
@@ -65,7 +147,7 @@ class CameraPathTests(unittest.TestCase):
             ],
         })
         self.assertEqual(len(path), 240)
-        self.assertEqual(report["border_exposure_frames"], 0)
+        self.assertIsNone(report["border_exposure_frames"])  # Requires source geometry at render time.
         self.assertGreater(report["moving_frame_ratio"], 0.9)
         self.assertLess(report["max_normalized_jerk"], 0.08)
         self.assertLessEqual(report["longest_static_seconds"], 0.8)
@@ -95,7 +177,7 @@ class CameraPathTests(unittest.TestCase):
         })
         self.assertGreaterEqual(float(path[:, 2].max()), 4.99)
         self.assertLessEqual(float(path[:, 2].max()), 5.0)
-        self.assertEqual(report["border_exposure_frames"], 0)
+        self.assertIsNone(report["border_exposure_frames"])  # Requires source geometry at render time.
 
     def test_cut_to_full_view_does_not_freeze(self):
         _, report = build_camera_path({
@@ -131,6 +213,18 @@ class CameraPathTests(unittest.TestCase):
 
 
 class EditorialPlannerTests(unittest.TestCase):
+    def test_extreme_edge_crops_stay_inside_real_source_pixels(self):
+        for source_w, source_h, width, height in [(1655, 2407, 540, 960), (320, 200, 1080, 1920), (2400, 1600, 1920, 1080)]:
+            aspect = width / height
+            base_w, base_h = min(source_w, source_h * aspect), min(source_h, source_w / aspect)
+            for zoom in [1., 1.3, 2.758, 5.]:
+                for x, y in [(0., 0.), (1., 1.), (.17, .96)]:
+                    matrix = _camera_affine(source_w, source_h, width, height, base_w / zoom, base_h / zoom, x, y)
+                    self.assertGreaterEqual(matrix[0, 2], -1e-6)
+                    self.assertGreaterEqual(matrix[1, 2], -1e-6)
+                    self.assertLessEqual(matrix[0, 2] + (width - 1) * matrix[0, 0], source_w - 1 + 1e-6)
+                    self.assertLessEqual(matrix[1, 2] + (height - 1) * matrix[1, 1], source_h - 1 + 1e-6)
+
     def test_multimodal_director_plan_preserves_zoom_contrast_and_real_cuts(self):
         regions = [
             {"id": "region-overview", "label": "Full scene", "anchor_x": .5, "anchor_y": .5,
@@ -161,7 +255,7 @@ class EditorialPlannerTests(unittest.TestCase):
         result = plan_edit({"duration": 26, "format": "vertical", "quality_preset": "cinematic",
                             "cues": [], "regions": regions, "beats": [],
                             "director_plan": {"overall_strategy": "contrast", "shots": shots}})
-        self.assertEqual(result["report"]["planner"], "gemini-hybrid-editor-v4")
+        self.assertEqual(result["report"]["planner"], "narration-camera-editor-v5")
         self.assertGreaterEqual(result["report"]["cuts"], 2)
         self.assertGreaterEqual(len({round(beat["zoom"], 1) for beat in result["beats"]}), 3)
         action = next(beat for beat in result["beats"] if beat["edit_instruction"] == "action_track")
@@ -196,6 +290,71 @@ class EditorialPlannerTests(unittest.TestCase):
         self.assertTrue(all(beat["edit_instruction"] not in {"hold", "static"} for beat in result["beats"]))
         self.assertEqual(result["beats"][0]["start_seconds"], 0)
         self.assertEqual(result["beats"][-1]["end_seconds"], 26)
+
+    def test_long_caption_is_split_at_real_word_timing(self):
+        regions = [{
+            "id": "figure", "label": "Reclining figure", "anchor_x": .45, "anchor_y": .48,
+            "safe_zoom_vertical": 2.0, "recommended_zoom_vertical": 1.6,
+            "confidence": .9, "quality_score": .9, "kind": "object", "keywords": ["figure"],
+        }]
+        words = [{"word": f"word{index}", "start": index * .5, "end": index * .5 + .42}
+                 for index in range(20)]
+        result = plan_edit({
+            "duration": 10, "format": "vertical", "quality_preset": "cinematic",
+            "cues": [{"start": 0, "end": 10, "text": " ".join(word["word"] for word in words)}],
+            "words": words, "regions": regions, "beats": [],
+        })
+        self.assertGreaterEqual(len(result["beats"]), 2)
+        self.assertLessEqual(result["report"]["max_shot_seconds"], 6.5)
+        self.assertEqual(result["report"]["short_shots"], 0)
+        self.assertEqual(result["report"]["long_shots_without_event"], 0)
+        # One region without real additional details must not earn a perfect
+        # variety score merely because the long caption was split.
+        self.assertGreater(result["report"]["duplicate_framings"], 0)
+        self.assertFalse(result["report"]["quality_passed"])
+
+    def test_real_source_aspect_and_close_framing_of_a_large_subject(self):
+        source_aspect = 1655 / 2407
+        safe = _safe_zoom(.21, .12, 9 / 16, source_aspect=source_aspect)
+        self.assertGreater(safe, 3.)
+        region = {"id": "woman", "x": .56, "y": .22, "width": .44, "height": .78,
+                  "anchor_x": .83, "anchor_y": .28, "kind": "object"}
+        medium = region_framing(region, "medium", source_aspect, 9 / 16)
+        close = region_framing(region, "close", source_aspect, 9 / 16)
+        self.assertGreater(close["zoom"], medium["zoom"] * 1.5)
+        self.assertEqual(close["framing_intent"], "detail")
+        cx, cy, w, h = viewport(close, source_aspect, 9 / 16)
+        self.assertTrue(cx - w / 2 <= region["anchor_x"] <= cx + w / 2)
+        self.assertTrue(cy - h / 2 <= region["anchor_y"] <= cy + h / 2)
+        # Landscape source geometry differs dramatically from a square source.
+        self.assertLess(_safe_zoom(.21, .12, 9 / 16, source_aspect=2), safe)
+
+    def test_short_ai_shot_uses_next_spoken_boundary_without_losing_subject(self):
+        regions = [{"id": name, "label": name, "anchor_x": .5, "anchor_y": .5, "kind": "object"} for name in ['figure', 'boat']]
+        times = [0, 4.28, 6.64, 8.38, 9.98, 14.14, 18]
+        shots = [{"start_seconds": start, "end_seconds": times[i + 1], "region_id": 'boat' if start == 8.38 else 'figure', 'shot_size': 'medium'} for i, start in enumerate(times[:-1])]
+        result = plan_edit({'duration': 18, 'camera_pacing': 'detailed', 'regions': regions,
+                            'cues': [{'start': t, 'end': t + .4, 'text': 'figure'} for t in [0, 4.28, 6.64, 8.38, 11.06, 14.14]],
+                            'director_plan': {'shots': shots}})
+        boat = next(beat for beat in result['beats'] if beat['region_id'] == 'boat')
+        self.assertEqual(boat['end_seconds'], 11.06)
+        self.assertLessEqual(result['report']['max_shot_seconds'], 4.4)
+
+    def test_detailed_pacing_splits_at_words_and_preserves_voice_coverage(self):
+        region = {"id": "figure", "label": "figure", "x": .2, "y": .1, "width": .5, "height": .8,
+                  "anchor_x": .4, "anchor_y": .25, "kind": "object", "keywords": ["figure"]}
+        words = [{"word": "figure", "start": i * .5, "end": i * .5 + .4} for i in range(48)]
+        source = {"duration": 24, "regions": [region], "image_dimensions": {"width": 1600, "height": 2400},
+                  "words": words, "cues": [{"start": 0, "end": 24, "text": "figure " * 48}],
+                  "director_plan": {"shots": [{"start_seconds": 0, "end_seconds": 24, "region_id": "figure", "shot_size": "medium", "motion": "slow_push"}]}}
+        detailed = plan_edit({**source, "camera_pacing": "detailed"})
+        calm = plan_edit({**source, "camera_pacing": "calm"})
+        self.assertGreater(len(detailed["beats"]), len(calm["beats"]))
+        self.assertEqual(detailed["beats"][0]["start_seconds"], 0)
+        self.assertEqual(detailed["beats"][-1]["end_seconds"], 24)
+        for a, b in zip(detailed["beats"], detailed["beats"][1:]):
+            self.assertEqual(a["end_seconds"], b["start_seconds"])
+            self.assertIn(b["start_seconds"], [word["start"] for word in words])
 
 
 if __name__ == "__main__":

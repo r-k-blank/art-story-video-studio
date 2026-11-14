@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Art Story Video Studio",
-  "version": "1.0.0",
-  "identifier": "studio.artstory.video",
+  "productName": "Art Story Video Studio 1.2",
+  "version": "1.2.0",
+  "identifier": "studio.artstory.video.v12",
   "build": {
     "frontendDist": "../app/static",
     "devUrl": "http://127.0.0.1:3000",
@@ -14,7 +14,7 @@
       {
         "create": false,
         "label": "main",
-        "title": "Art Story Video Studio",
+        "title": "Art Story Video Studio 1.2",
         "width": 1440,
         "height": 960,
         "minWidth": 1024,
@@ -25,20 +25,25 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "Art Story Studio",
     "category": "Video",
     "shortDescription": "Create narrated art videos with local visual and speech analysis.",
-    "externalBin": ["binaries/node"],
+    "externalBin": [
+      "binaries/node"
+    ],
     "resources": {
       "../dist/server.bundle.cjs": "server/server.bundle.cjs",
       "../app/static/": "app/static/",
-      "resources/engine/art-engine.exe": "engine/art-engine.exe"
+      "resources/engine/art-engine.exe": "engine/art-engine.exe",
+      "resources/media/": "media/"
     },
     "icon": [
       "icons/32x32.png",

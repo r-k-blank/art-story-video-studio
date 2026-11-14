@@ -1,6 +1,6 @@
 [package]
 name = "art-story-video-studio"
-version = "1.0.0"
+version = "1.2.0"
 description = "Local desktop studio for narrated art videos"
 authors = ["Art Story Studio"]
 license = "MIT"
@@ -24,3 +24,6 @@ log = "0.4"
 tauri = { version = "2.12.3", features = [] }
 tauri-plugin-log = "2"
 url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }

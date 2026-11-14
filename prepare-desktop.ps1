@@ -32,10 +32,18 @@ if (-not (Test-Path -LiteralPath $pyInstaller)) {
 }
 
 $engineExe = Join-Path $projectRoot "engine-dist\art-engine.exe"
-$newestEngineSource = Get-ChildItem -LiteralPath (Join-Path $projectRoot "engine") -Filter *.py -Recurse | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$newestEngineSource = Get-ChildItem -LiteralPath (Join-Path $projectRoot "engine") -Filter *.py -Recurse | Where-Object { $_.FullName -notmatch '\\tests\\' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not (Test-Path -LiteralPath $engineExe) -or $newestEngineSource.LastWriteTime -gt (Get-Item $engineExe).LastWriteTime) {
   & $venvPython -m PyInstaller --noconfirm --clean --onefile --name art-engine --distpath (Join-Path $projectRoot "engine-dist") --workpath (Join-Path $projectRoot "engine-build") --specpath (Join-Path $projectRoot "engine-build") --paths (Join-Path $projectRoot "engine") --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers --collect-all av --collect-data cv2 (Join-Path $projectRoot "engine\engine_entry.py")
   if ($LASTEXITCODE -ne 0) { throw "Local engine packaging failed." }
 }
 Copy-Item -LiteralPath $engineExe -Destination (Join-Path $resourceEngineDir "art-engine.exe") -Force
 Write-Host "Desktop resources prepared." -ForegroundColor Green
+
+$mediaDirectory = Join-Path $projectRoot "src-tauri\resources\media"
+New-Item -ItemType Directory -Force -Path $mediaDirectory | Out-Null
+foreach ($mediaTool in @("ffmpeg.exe", "ffprobe.exe")) {
+  $mediaCommand = Get-Command $mediaTool -ErrorAction SilentlyContinue
+  if (-not $mediaCommand) { throw "$mediaTool is required to build the self-contained desktop installer." }
+  Copy-Item -LiteralPath $mediaCommand.Source -Destination (Join-Path $mediaDirectory $mediaTool) -Force
+}

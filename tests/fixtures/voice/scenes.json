@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "purpose": "Synthetic geometry for deterministic integration tests, not a real painting or a visual-recognition benchmark.",
+  "scenes": [
+    {
+      "id": "synthetic-portrait-study",
+      "width": 480,
+      "height": 720,
+      "background_rgb": [34, 38, 42],
+      "regions": [
+        { "id": "seated-figure", "label": "Synthetic seated figure", "box": [0.24, 0.30, 0.40, 0.61], "rgb": [66, 108, 146] },
+        { "id": "seated-face", "label": "Synthetic face marker", "box": [0.36, 0.30, 0.13, 0.12], "rgb": [202, 166, 131] },
+        { "id": "rear-figure", "label": "Synthetic second figure", "box": [0.57, 0.16, 0.28, 0.53], "rgb": [121, 96, 72] },
+        { "id": "easel", "label": "Synthetic easel marker", "box": [0.08, 0.15, 0.12, 0.78], "rgb": [134, 85, 47] },
+        { "id": "palette", "label": "Synthetic palette marker", "box": [0.29, 0.59, 0.24, 0.08], "rgb": [157, 102, 52] },
+        { "id": "working-hand", "label": "Synthetic hand marker", "box": [0.25, 0.52, 0.10, 0.07], "rgb": [209, 174, 139] },
+        { "id": "brush", "label": "Synthetic brush marker", "box": [0.19, 0.53, 0.14, 0.02], "rgb": [218, 190, 133] }
+      ]
+    },
+    {
+      "id": "synthetic-portrait-low-resolution",
+      "derived_from": "synthetic-portrait-study",
+      "width": 48,
+      "height": 72,
+      "qa_constraint": "Use overview or broad figures only; no readable brushwork, facial micro-detail or inferred texture."
+    }
+  ]
+}

@@ -8,6 +8,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from .camera_framing import region_zoom
 
 
 @dataclass
@@ -49,14 +50,9 @@ def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, flo
     return intersection / union if union > 0 else 0.0
 
 
-def _safe_zoom(region_w: float, region_h: float, target_aspect: float, margin: float = 1.28) -> float:
+def _safe_zoom(region_w: float, region_h: float, target_aspect: float, margin: float = 1.14, source_aspect: float = 1.0) -> float:
     """Largest useful zoom that keeps the complete region inside the output crop."""
-    region_w = max(0.02, region_w * margin)
-    region_h = max(0.02, region_h * margin)
-    required_w = max(region_w, region_h * target_aspect)
-    required_h = max(region_h, region_w / target_aspect)
-    visible_fraction = max(required_w, required_h)
-    return _clamp(1.0 / max(visible_fraction, 0.25), 1.0, 3.2)
+    return min(3.2, region_zoom(region_w, region_h, target_aspect, source_aspect, margin))
 
 
 def _weighted_anchor(saliency: np.ndarray, box: tuple[int, int, int, int]) -> tuple[float, float]:
@@ -71,10 +67,10 @@ def _weighted_anchor(saliency: np.ndarray, box: tuple[int, int, int, int]) -> tu
 
 
 def _recommended_zoom(
-    region_w: float, region_h: float, target_aspect: float, confidence: float, kind: str
+    region_w: float, region_h: float, target_aspect: float, confidence: float, kind: str, source_aspect: float = 1.0
 ) -> tuple[float, float]:
     """Retain more context for actions/relations and uncertain detections."""
-    safe = _safe_zoom(region_w, region_h, target_aspect)
+    safe = _safe_zoom(region_w, region_h, target_aspect, source_aspect=source_aspect)
     context_factor = 0.72 if kind in {"action", "relation", "path"} else 0.82
     if confidence < 0.62:
         context_factor *= 0.82
@@ -246,7 +242,7 @@ def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatm
         if any(_iou(norm_box, (b[1][0] / width, b[1][1] / height, b[1][2] / width, b[1][3] / height)) > 0.62 for b in selected):
             continue
         selected.append(candidate)
-        if len(selected) >= 8:
+        if len(selected) >= 20:
             break
 
     regions: list[Region] = []
@@ -281,10 +277,10 @@ def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatm
                 action_x, action_y = endpoint
                 ax, ay = action_x * width, action_y * height
         nw, nh = w / width, h / height
-        safe_vertical = _safe_zoom(nw, nh, 9 / 16)
-        safe_horizontal = _safe_zoom(nw, nh, 16 / 9)
-        rec_vertical, quality_vertical = _recommended_zoom(nw, nh, 9 / 16, confidence, kind)
-        rec_horizontal, quality_horizontal = _recommended_zoom(nw, nh, 16 / 9, confidence, kind)
+        safe_vertical = _safe_zoom(nw, nh, 9 / 16, source_aspect=width / height)
+        safe_horizontal = _safe_zoom(nw, nh, 16 / 9, source_aspect=width / height)
+        rec_vertical, quality_vertical = _recommended_zoom(nw, nh, 9 / 16, confidence, kind, width / height)
+        rec_horizontal, quality_horizontal = _recommended_zoom(nw, nh, 16 / 9, confidence, kind, width / height)
         raw_keywords = semantic_point.get("keywords") or semantic_point.get("required_elements") or []
         keywords = [str(item).strip() for item in raw_keywords if str(item).strip()]
         regions.append(Region(

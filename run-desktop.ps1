@@ -53,7 +53,8 @@ try {
 
   $healthy = $false
   try {
-    $null = Invoke-RestMethod -Uri "$appUrl/api/health" -TimeoutSec 2
+    $identity = Invoke-RestMethod -Uri "$appUrl/desktop-ready" -TimeoutSec 2
+    if ($identity -ne "art-story-video-studio:development") { throw "A different service is using port 3000." }
     $healthy = $true
     Write-LaunchLog "Reusing the server already running on port 3000."
   } catch {
@@ -64,7 +65,8 @@ try {
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
       Start-Sleep -Milliseconds 250
       try {
-        $null = Invoke-RestMethod -Uri "$appUrl/api/health" -TimeoutSec 2
+        $identity = Invoke-RestMethod -Uri "$appUrl/desktop-ready" -TimeoutSec 2
+    if ($identity -ne "art-story-video-studio:development") { throw "A different service is using port 3000." }
         $healthy = $true
         break
       } catch {

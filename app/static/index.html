@@ -10,23 +10,66 @@
     <main class="shell">
       <header class="hero">
         <div>
-          <p class="eyebrow">LOCAL • REVIEWABLE • FREE-TO-RUN</p>
+          <p class="eyebrow">LOCAL EDITING • REVIEWABLE RESULTS</p>
           <h1>Art Story Video Studio</h1>
           <p class="lede">Turn a painting into an English video package—research, script, music brief, captions, and a polished camera move—while you retain the editorial approval.</p>
           
-          <div class="api-key-box" style="margin-top: 14px; background: rgba(0,0,0,0.03); padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <span style="font-weight: 600; font-size: 0.85rem; color: var(--text-heading, #1e293b);">🔑 Custom Gemini API Key:</span>
-            <input id="gemini-key-input" type="password" placeholder="Optional: Paste AI Studio Key (AIzaSy...)" style="flex: 1; min-width: 220px; padding: 6px 10px; font-size: 0.85rem; border-radius: 6px; border: 1px solid #cbd5e1;" />
-            <button type="button" id="save-gemini-key-btn" class="secondary-btn" style="padding: 6px 12px; font-size: 0.85rem;">Save Key</button>
-            <span id="gemini-key-status" style="font-size: 0.8rem; opacity: 0.8;">Checking key…</span>
+          <details class="settings-panel"><summary>AI, local voice and music settings</summary>
+          <div class="ai-provider-box">
+            <label>AI provider
+              <select id="ai-provider-select">
+                <option value="auto">Auto — Local → OpenAI → Groq → Gemini</option>
+                <option value="local">Local only — Qwen3-VL 4B</option>
+                <option value="openai">OpenAI — configured model</option>
+                <option value="groq">Groq — configured model</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </label>
+            <label>OpenAI API key <span class="optional">API credit required</span><input id="openai-key-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" /></label>
+            <label>OpenAI model<input id="openai-model-setting" type="text" placeholder="gpt-6-luna" /></label>
+            <label>Groq API key <span class="optional">free tier</span><input id="groq-key-input" type="password" placeholder="gsk_…" autocomplete="off" /></label>
+            <label>Gemini API key <span class="optional">optional fallback</span><input id="gemini-key-input" type="password" placeholder="AIzaSy…" autocomplete="off" /></label>
+            <label>Gemini model<input id="gemini-model-setting" type="text" /></label>
+            <label>Groq model<input id="groq-model-setting" type="text" /></label>
+            <label class="wide">Music folder<input id="music-directory" type="text" placeholder="Full path to your music folder" /></label>
+            <details class="wide myvoice-settings">
+              <summary>Local voice — MyVoice</summary>
+              <p class="hint">Use the Joseff voice already saved in MyVoice. Check the installation before connecting speech generation.</p>
+              <label>MyVoice folder<input id="myvoice-directory" type="text" placeholder="D:\MyVoice" spellcheck="false" /></label>
+              <label>Saved voice ID<input id="myvoice-voice-id" type="text" spellcheck="false" /></label>
+              <button type="button" id="check-myvoice-btn" class="secondary-btn">Check MyVoice installation</button>
+              <p id="myvoice-check-status" class="hint" role="status"></p>
+              <ul id="myvoice-check-details" class="hint"></ul>
+              <p class="hint">This checks the saved reference, model files and CPU imports. It does not generate speech, download models or test GPU synthesis.</p>
+              <button type="button" id="check-myvoice-service-btn" class="secondary-btn">Check running MyVoice</button>
+              <p id="myvoice-service-status" class="hint" role="status"></p>
+              <ul id="myvoice-service-details" class="hint"></ul>
+              <p class="hint">Open MyVoice separately, then check the connection. This does not start speech generation.</p>
+            </details>
+            <label class="checkbox wide"><input id="clear-saved-keys" type="checkbox" /> Remove saved API keys when saving settings</label>
+            <p class="hint wide">Auto sends the image, script and supplied research to configured cloud providers if local AI fails. Choose Local only to keep AI processing on this computer. Cloud usage depends on your provider plan.</p>
+            <button type="button" id="save-ai-settings-btn" class="secondary-btn">Save AI settings</button>
+            <button type="button" id="check-openai-btn" class="secondary-btn">Check saved OpenAI key</button>
+            <span id="openai-check-status" class="hint wide" role="status"></span>
+            <p class="hint wide">For OpenAI: enter your key, save settings, select OpenAI, then generate. Keys stay on this computer, protected by Windows. Checking verifies key and model access without generating content; it does not verify available credit.</p>
+            <button type="button" id="pull-local-model-btn" class="secondary-btn" hidden>Download Qwen3-VL 4B</button>
+            <span id="ai-provider-status" class="ai-provider-status">Checking providers…</span>
+            <button type="button" id="save-gemini-key-btn" hidden>Save Key</button>
+            <span id="gemini-key-status" hidden></span>
           </div>
+          </details>
         </div>
           <div id="system-status" class="status pending">Checking desktop services…</div>
       </header>
 
       <section id="alerts" aria-live="polite"></section>
+      <div class="workflow-status"><p id="next-action">Create a project to begin.</p><span id="draft-status" role="status">All edits saved</span><button id="undo-draft" type="button" class="secondary-btn">Restore previous draft</button></div>
+      <section id="operation-panel" class="operation-panel" hidden aria-live="polite">
+        <strong id="operation-label">Working...</strong><progress id="operation-progress" max="100" aria-label="Current operation progress"></progress><span id="operation-remaining" class="hint"></span><button id="cancel-operation" type="button">Cancel operation</button>
+      </section>
 
-      <section class="panel intro" id="project-panel">
+      <details class="panel intro" id="project-panel" open>
+        <summary>Project settings</summary>
         <div class="section-heading">
           <div><span class="step">1</span><h2>Start with a verified project</h2></div>
           <button type="button" id="start-fresh-btn" class="secondary-btn" style="margin-left: auto;">✨ New project from scratch</button>
@@ -56,7 +99,7 @@
           <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
           <button class="primary wide" type="submit">Create project</button>
         </form>
-      </section>
+      </details>
 
       <section class="panel recent-projects" id="recent-projects" hidden>
         <div class="section-heading">
@@ -95,9 +138,9 @@
               <img id="image-preview" class="art-preview" alt="Artwork preview" hidden />
             </div>
             <div class="action-card">
-              <label>Vision model (Gemini)<input id="vision-model" value="gemini-2.5-flash" /></label>
+              <label>Vision task<input id="vision-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">Selected AI provider + local coordinate and crop verification</span></label>
               <button id="research-button" class="primary" disabled>Research &amp; analyze</button>
-              <p class="hint">This calls Wikipedia for background and Gemini for visual analysis. Review source links before publishing.</p>
+              <p class="hint">Auto tries local Qwen first, then configured cloud fallbacks. Wikipedia remains the factual source.</p>
             </div>
           </div>
           <div id="research-results" class="results" hidden></div>
@@ -109,7 +152,7 @@
             <p>Generation never substitutes for your editorial approval.</p>
           </div>
           <div class="action-row">
-            <label>Text model (Gemini)<input id="text-model" value="gemini-2.5-flash" /></label>
+            <label>Writing task<input id="text-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">The selected AI provider returns a validated script and camera package</span></label>
             <button id="package-button" class="primary" disabled>Create English package</button>
           </div>
           <div id="package-results" class="results" hidden></div>
@@ -118,7 +161,25 @@
         <section class="panel" id="voice-panel">
           <div class="section-heading">
             <div><span class="step">4</span><h2>Voice-over, captions, and final render</h2></div>
-            <p>Generate voice with a tool you choose, then return the audio here. The final video follows the real voice duration.</p>
+            <p>Generate with your saved MyVoice voice or upload a recording. Listen to a take before using it; the final video follows its real duration.</p>
+          </div>
+          <div id="local-voice-card" class="local-voice-card">
+            <div class="local-voice-heading"><div><h3>Saved MyVoice voice</h3><p class="hint">Use the approved English script and the voice selected in Settings. MyVoice must be open separately.</p></div><button type="button" id="voice-refresh-btn">Check saved operation</button></div>
+            <div class="local-voice-options">
+              <label>Voice engine<select id="voice-engine"><option value="indextts">IndexTTS 2.5</option><option value="cosyvoice">CosyVoice 3</option></select></label>
+              <label>Interpretation<select id="voice-plan-mode"><option value="narrative">Direct from the story</option><option value="suggested">Suggest from the script</option><option value="manual">Use the engine's base interpretation</option></select></label>
+            </div>
+            <p id="voice-script-status" class="hint"></p>
+            <div class="local-voice-actions"><button type="button" id="voice-plan-btn">Prepare interpretation plan</button><button type="button" id="voice-generate-btn" class="primary">Generate approved script</button><button type="button" id="voice-retry-btn" hidden>Retry same operation</button><button type="button" id="voice-cancel-btn" class="danger-btn" hidden>Cancel synthesis</button><button type="button" id="voice-stop-waiting-btn" hidden>Stop waiting in Studio</button></div>
+            <p id="voice-operation-status" class="voice-operation-notice" role="status" aria-live="polite">No local voice operation selected.</p>
+            <p id="voice-event-status" class="hint" hidden></p>
+            <details id="voice-plan-details" hidden><summary>Interpretation by passage</summary><ol id="voice-plan-passages"></ol></details>
+            <div id="voice-take-review" class="voice-take-review" hidden>
+              <label>Saved takes<select id="voice-take-select"></select></label>
+              <p id="voice-take-info" class="hint"></p>
+              <audio id="voice-take-preview" controls preload="metadata"></audio>
+              <div class="local-voice-actions"><button type="button" id="voice-adopt-btn" class="primary" disabled>Use this take</button><span id="voice-audition-status" class="hint">Listen before using this take.</span></div>
+            </div>
           </div>
           <div class="three-column">
             <div class="action-card">
@@ -130,11 +191,11 @@
               <audio id="music-preview" controls hidden></audio>
               <div class="music-library-box">
                 <label>Local music library
-                  <select id="music-library-select"><option value="">Loading D:\VideoAI\Music...</option></select>
+                  <select id="music-library-select"><option value="">Loading music folder...</option></select>
                 </label>
                 <audio id="music-library-preview" controls hidden></audio>
                 <button type="button" id="use-library-track" disabled>Use selected track</button>
-                <p id="music-library-status" class="hint">Tracks are read locally from D:\VideoAI\Music.</p>
+                <p id="music-library-status" class="hint">Choose the local music folder in Settings.</p>
               </div>
             </div>
             <div class="action-card stack">
@@ -192,10 +253,13 @@
                     </select>
                   </label>
                 </div>
-                <p class="hint">Auto uses short, voice-aligned phrases and moves them away from the detail currently shown.</p>
+                <p class="hint">Compact captions show up to 3 words in portrait or 4 in landscape, with at most two fitted lines. Auto places them away from the subject. Preview and export use the same phrase timing and line breaks.</p>
               </div>
 
               <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
+              <div id="presentation-settings-host"></div>
+              <label>Export quality<select id="render-profile"><option value="final">Final ? 1080p</option><option value="preview">Quick preview ? 540p / 30 fps</option></select></label>
+              <label>Frame rate<select id="render-fps"><option value="30">30 fps ? faster export</option><option value="60" selected>60 fps ? smoother movement</option></select></label>
               <button id="render-button" class="primary" disabled>Render final MP4</button>
             </div>
           </div>
@@ -204,6 +268,9 @@
       </section>
     </main>
     <template id="source-template"><article class="source"><a target="_blank" rel="noreferrer"></a><p></p></article></template>
+    <script src="/static/editor-drafts.js"></script>
+    <script src="/static/evidence.js"></script>
+    <script src="/static/story.js"></script>
     <script src="/static/app.js"></script>
   </body>
 </html>

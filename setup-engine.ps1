@@ -7,8 +7,11 @@ if (-not (Test-Path -LiteralPath $python311)) {
 $venvDir = Join-Path $projectRoot ".venv311"
 if (-not (Test-Path -LiteralPath (Join-Path $venvDir "Scripts\python.exe"))) {
   & $python311 -m venv $venvDir
+  if ($LASTEXITCODE -ne 0) { throw "Could not create the Python environment." }
 }
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 & $venvPython -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "Could not update pip." }
 & $venvPython -m pip install -r (Join-Path $projectRoot "engine\requirements.txt")
+if ($LASTEXITCODE -ne 0) { throw "Could not install the local media engine dependencies." }
 Write-Host "Local media engine is ready." -ForegroundColor Green

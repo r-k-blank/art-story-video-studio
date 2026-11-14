@@ -1,36 +1,119 @@
 # Art Story Video Studio
 
+## MyVoice — instalare și conectare la serviciul local
+
+În **AI, local voice and music settings → Local voice — MyVoice**, configurează folderul MyVoice și ID-ul mostrei salvate. Valorile inițiale indică instalarea `D:/MyVoice` și vocea Joseff deja existentă. Salvează setările și apasă **Check MyVoice installation**. Verificarea citește mostra și calculează amprenta ei SHA-256, verifică fișierele motoarelor și importurile pe CPU; nu generează voce, nu descarcă modele și nu testează sinteza GPU.
+
+Deschide MyVoice separat și apasă **Check running MyVoice** pentru a verifica serviciul, vocea salvată și interpretările disponibile. Studio verifică identitatea instanței și nu pornește sau închide serviciul MyVoice. Nici acest buton nu generează audio. O instanță deja pornită trebuie redeschisă după încheierea lucrărilor active pentru a încărca sursa MyVoice actualizată.
+
+Pentru verificarea din terminal: `npm run voice:check`; pentru inventarul rapid fără procese Python: `npm run voice:check -- --files-only`. Sunt disponibile `--root` și `--voice`, precum și variabilele `ART_VIDEO_MYVOICE_DIR` și `ART_VIDEO_MYVOICE_VOICE_ID`. Un `MYVOICE_DATA` configurat este respectat și apare în raport. JSON-ul arată separat problemele fiecărui motor și versiunile verificate.
+
+MyVoice are acum un contract local de identificare și o blocare pe directorul său de date, pentru a preveni două instanțe care ar putea modifica aceleași lucrări. O instanță MyVoice deja pornită trebuie redeschisă pentru a încărca schimbările de cod. Progresul implementării este urmărit în [backlog](docs/planning/BACKLOG_IMPLEMENTARE.md).
+
+API-ul Studio poate pregăti un plan pentru scenariul salvat și aprobat, trimite o operație vocală persistentă și consulta starea ei. Repetarea aceleiași operații refolosește cererea salvată și același job, inclusiv după restart. Oprirea așteptării în Studio nu anulează sinteza acceptată de MyVoice. Sunt descrise în [contractul adaptorului vocal](docs/planning/CONTRACT_ADAPTOR_VOCAL.md) și [contractul joburilor](docs/planning/CONTRACT_JOBURI_MYVOICE.md).
+
+WAV-ul generat nu este încă adoptat automat în proiect: rezervarea GPU, salvarea sigură a fișierului audio, audiția și panoul complet de generare urmează în F1-04, F4-01 și F6-02. Vocea încărcată și rezultatele aprobate sunt păstrate.
+
+**Versiunea desktop 1.1.0:** installerul nou se construiește separat, sub numele „Art Story Video Studio 1.1”, astfel încât instalarea 1.0 existentă să rămână pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent.
+
+## Acoperirea audio și verificarea camerei
+
+Planul AI acoperă durata completă a fișierului audio, inclusiv pauzele și liniștea de după ultimul cuvânt. Aplicația poate ajusta rotunjiri de până la 0,15 s și intervale de cel mult 2 s confirmate ca lipsite de vorbire prin alinierea cuvintelor; nu acceptă automat porțiuni de narațiune omise.
+
+Mișcările consecutive identice de apropiere sau retragere continuă până la finalul intervalului comun, păstrând secvențele din editor. Astfel, o retragere care ajunge deja la cadrul complet nu lasă următoarea secvență blocată. Previzualizarea folosește aceeași mișcare ca exportul. Verificările de mișcare și decodare rămân active; un export respins arată cauza și păstrează rezultatul anterior. Diagnosticul ultimei randări este în `camera-last-check.json`, în folderul proiectului.
+
+Dacă accelerarea GPU a alinierii vocale nu este disponibilă, aplicația poate finaliza alinierea pe CPU. Mesajul informativ nu blochează exportul. Cuvintele cu încredere scăzută sunt afișate cu timpi și pot fi apăsate pentru a asculta momentul din voce. Bibliotecile CUDA/cuDNN pentru GPU se configurează separat.
+
+## Titlu, descriere și hashtaguri
+
+Pachetul nou include un titlu recomandat și două alternative cu unghiuri diferite: poveste, detaliu vizual și identificarea tabloului. Instrucțiunile din `publishing-copy.ts` cer un cârlig concret, promisiuni susținute de narațiune, o descriere de 45–90 de cuvinte și 4–6 hashtaguri relevante. Verificările automate controlează structura, lungimea și duplicatele; alegerea editorială rămâne la tine.
+
+În **Title, description & hashtags**, apasă **Suggest new publishing copy** pentru a rescrie doar această parte folosind scenariul din editor. Poți alege un titlu, modifica textul și verifica **Preview publishing copy**. Sugestiile rămân provizorii până apeși **Save publishing copy**. Salvarea separată păstrează scenariul, aprobarea, camera, efectele, subtitrările și exportul existent. Editările nesalvate ale scenariului nu sunt aprobate de acest buton. **Copy for publishing** copiază titlul, descrierea și hashtagurile într-un singur text.
+
+Sugestiile folosesc furnizorul AI selectat; cererea cloud poate fi taxată, inclusiv o singură corectare suplimentară dacă structura răspunsului nu este validă. Regenerarea textului de publicare nu retrimite imaginea.
+
+## Montaj fluid și subtitrări compacte
+
+Directorul tratează tabloul ca o poveste vizuală: leagă personajele, privirea, gesturile și obiectele prin deplasări continue, folosește zoom pentru accent și rezervă tăieturile pentru schimbări de idee sau dezvăluiri clare. Nu există o cotă obligatorie de tăieturi sau obligația de a folosi fiecare mișcare. Promptul editorial este centralizat în `camera-director.ts`.
+
+În **Camera timing and coordinates**, fiecare secvență are separat **Camera Movement** și **Entry transition**. **Flow from previous** continuă cadrul anterior fără salt; **Cut, then move** permite o tăietură urmată de un zoom sau de o panoramare. Originea unei panoramări este o încadrare reală, iar împărțirea unei secvențe lungi nu introduce tăieturi suplimentare.
+
+Subtitrările afișează cel mult 3 cuvinte simultan în portret sau 4 în peisaj, pe maximum două rânduri echilibrate. Numele foarte lungi primesc un font adaptat. Previzualizarea și exportul folosesc aceeași împărțire, aceleași momente și aceleași rânduri. Fișierele SRT editate manual rămân intacte; numai afișarea lor în video se împarte în fragmente compacte. Când există doar timpi de frază, afișarea lor este estimată și nu simulează evidențierea exactă a fiecărui cuvânt.
+
+Pentru un proiect existent, instalează versiunea nouă, apasă **Regenerate camera plan**, verifică previzualizarea, apoi randează din nou cu **Burn captions into MP4** activ. Nu este necesar să rescrii manual subtitrările pentru a obține afișarea compactă.
+
+## Plan de cameră bazat pe narațiune
+
+După alinierea vocii, deschide **Camera timing and coordinates**. Alege **Camera pacing** și apasă **Regenerate camera plan**. Pentru aproximativ 53 de secunde, modul **Detailed** țintește circa 18 secvențe motivate (1,8–4,4 secunde în mod normal); **Balanced** țintește circa 14, iar **Calm**, circa 11. Numărul final depinde de narațiune și de detaliile verificate în tablou. O propoziție poate avea mai multe secvențe, separate la cuvintele care introduc un nou subiect.
+
+Regenerarea camerei folosește cuvintele și subtitrările deja aliniate. Scenariul, subtitrările și efectele vizuale sunt păstrate. **Restore previous camera plan** revine la planul anterior; același buton poate comuta înapoi la varianta regenerată. Exportul anterior rămâne pe disc, dar trebuie randat din nou pentru noul plan. Editarea scenariului sau înlocuirea cercetării invalidează copia anterioară a camerei.
+
+Directorul primește regiunile semantice, imaginea, timpii reali ai cuvintelor și bugetul de secvențe. Distinge între încadrarea întregului personaj și un detaliu în jurul ancorei sale verificate; păstrează contextul pentru acțiuni și relații. Calculul încadrărilor folosește proporțiile reale ale imaginii și ale exportului, iar zoomul automat ține cont de rezoluția sursei. Subiectele înrudite pot fi legate prin deplasări chiar dacă sunt îndepărtate; raportul semnalează călătoriile prea grăbite, fără să le înlocuiască automat cu tăieturi.
+
+Raportul afișează verificări structurale pentru durate, încadrări aproape identice, proporția revenirilor la ansamblu și mișcări prea lungi între subiecte. Scorul nu reprezintă o evaluare artistică. Dacă o variantă AI are avertismente, aplicația cere cel mult o revizuire suplimentară și păstrează varianta cu scor structural mai bun. Furnizorul cloud poate taxa aceste cereri. În modul local, planul se construiește fără apeluri cloud. Verifică rezultatul în previzualizare înainte de export.
+
+Analiza vizuală nouă poate identifica până la 18 regiuni semantice utile, inclusiv detalii în interiorul personajelor. Pentru proiectele vechi, regenerarea camerei reutilizează regiunile existente. Refacerea analizei poate adăuga detalii, dar invalidează scenariul și rezultatele dependente, ca orice analiză nouă.
+
+## Configurarea OpenAI
+
+1. Încarcă separat credit în contul OpenAI API și creează o cheie pentru proiectul tău. Un abonament ChatGPT nu include credit API.
+2. În aplicație, deschide **AI settings and music folder**. Introdu cheia în **OpenAI API key**, păstrează modelul `gpt-6-luna` (sau un model compatibil disponibil contului tău) și apasă **Save AI settings**.
+3. Alege **OpenAI — configured model** în **AI provider**. Astfel, generarea folosește direct OpenAI. În Auto, ordinea este Local → OpenAI → Groq → Gemini.
+4. **Check saved OpenAI key** verifică autentificarea și accesul la model fără generare de conținut. Verificarea nu confirmă soldul sau cota de generare. Cheile cu permisiuni restrânse au nevoie de acces la citirea modelului pentru acest control și de scriere în Responses pentru generare.
+5. Încarcă imaginea, rulează analiza vizuală și generează scenariul. Aceste cereri consumă credit API. Vocea se încarcă separat; exportul video rămâne local.
+
+Cheia este criptată prin Windows DPAPI, nu este returnată de API-ul de setări și nu este salvată în localStorage. Câmpul se golește după salvare; „Saved securely” indică existența cheii. Pentru înlocuire, introdu cheia nouă și salvează. Opțiunea **Remove saved API keys** șterge toate cheile salvate; variabilele de mediu configurate separat rămân active. Dacă cheia expiră după cele 30 de zile alese în platformă, creează una nouă și înlocuiește-o aici.
+
+OpenAI primește imaginea redimensionată, instrucțiunile și cercetarea necesară sarcinii. Integrarea folosește Responses API cu `store: false`, scheme JSON stricte și validare locală. O structură invalidă poate produce o singură cerere suplimentară de corectare; răspunsurile HTTP 429/5xx pot fi reîncercate o dată. O conexiune întreruptă după începerea răspunsului nu este reîncercată automat la OpenAI. Erorile de cheie, acces și credit nu sunt reîncercate automat la același furnizor. Scenariul anterior este păstrat dacă generarea eșuează.
+
+Generarea OpenAI afișează progresul recepției în timp real și permite până la 10 minute pentru fiecare cerere. Scenariul folosește un buget de ieșire adaptat duratei și numărului de secvențe; pentru `gpt-6-luna`, solicită un efort de raționament redus. **Cancel** oprește așteptarea și păstrează draftul. Textul parțial nu este salvat ca rezultat: aplicația așteaptă confirmarea finalizării și validează întregul pachet. Dacă apare în continuare o eroare de timeout, verifică conexiunea sau încearcă un model mai rapid. În **Auto**, aplicația poate continua cu următorul furnizor configurat.
+
+Pentru dezvoltare se pot configura `OPENAI_API_KEY` și `OPENAI_MODEL` în mediul procesului; aplicația nu încarcă automat fișierul `.env`. Nu publica cheia în cod, capturi sau conversații.
+
+Analiza imaginii limitează răspunsul la 18 regiuni de detaliu și 4 regiuni de acțiune, cu descrieri scurte verificate local. Bugetul său este de 6.144 tokeni pentru furnizorii obișnuiți și 12.288 pentru OpenAI, unde limita include și raționamentul intern; `gpt-6-luna` primește efortul `low`. În Auto, fiecare furnizor își păstrează propriul buget. Scenariul primește o limită explicită de secvențe în funcție de durată și instrucțiuni de lungime pentru câmpurile auxiliare. Răspunsurile incomplete nu sunt salvate și nu declanșează o nouă generare OpenAI automată.
+
+Documentație oficială: [Responses și Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses), [streaming](https://developers.openai.com/api/docs/guides/streaming-responses), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna).
+
 Aplicație desktop locală pentru transformarea unei imagini de artă într-un video vertical sau orizontal: cercetare cu surse, analiză vizuală, scenariu în engleză, metadate, recomandări de muzică, subtitrări temporizate și montaj cu mișcări lente de cameră.
 
-Interfața Tauri, proiectele, analiza geometrică, sincronizarea vocii și randarea rulează local. Wikipedia oferă surse factuale, Gemini este folosit pentru interpretarea semantică și scenariu, iar FFmpeg produce videoclipul final.
+Interfața Tauri, proiectele, analiza geometrică, sincronizarea vocii și randarea rulează local. Analiza semantică și scenariul pot folosi Ollama local, OpenAI, Groq sau Gemini. În modul Auto, eșecul procesării locale poate trimite imaginea, scenariul și sursele către furnizorii cloud configurați. Alege „Local only” pentru procesare AI exclusiv locală.
 
 ## Pornire desktop pe Windows
 
 Installerul nativ este produs în:
 
-`src-tauri/target/release/bundle/nsis/Art Story Video Studio_1.0.0_x64-setup.exe`
+`build/downloads/Art Story Video Studio 1.1_1.1.0_x64-setup.exe`
 
 După instalare, aplicația pornește într-o fereastră proprie, lansează backend-ul local și îl oprește automat la ieșire. `run-desktop.cmd` rămâne disponibil doar ca launcher de dezvoltare/fallback.
 
 ## Cerințe
 
 - Windows 10/11;
-- FFmpeg disponibil în `PATH` pentru randare;
-- o cheie Gemini API introdusă în interfață sau variabila `GEMINI_API_KEY`.
+- Ollama și modelul local configurat, sau o cheie OpenAI/Groq/Gemini;
+- internet pentru cercetare și descărcarea inițială a modelelor.
 
-Node.js, Python și motorul local sunt incluse în build-ul desktop și nu trebuie instalate de utilizatorul final.
+Node.js, motorul Python, FFmpeg și FFprobe sunt incluse în installerul desktop. Cheile API introduse în Settings sunt criptate cu Windows DPAPI pentru contul Windows curent. Numele modelelor și folderul muzical pot fi configurate din aceeași secțiune.
 
 ## Pornire pentru dezvoltare
 
 ```powershell
 npm install
+./setup-engine.ps1
 npm run desktop:prepare
 npm run dev
 ```
 
-Aplicația este disponibilă la `http://127.0.0.1:3000`.
+Aplicația de dezvoltare este disponibilă la `http://127.0.0.1:3000`. Dezvoltarea și construirea installerului necesită FFmpeg și FFprobe în `PATH`. Varianta desktop instalată folosește un port disponibil și verifică identitatea backend-ului înainte de deschiderea ferestrei.
 
 ## Flux de lucru
+
+**Efecte planificate de AI:** după analiza imaginii și alinierea vocii, alege **Plan tasteful spotlights** și apasă **Plan camera & effects**. AI-ul compune camera și propune accente rare, legate de cuvintele rostite; motorul local izolează obiectele, verifică vizibilitatea lor în camera finală și trimite previzualizarea pentru o verificare vizuală AI. Numai selecțiile acceptate sunt adăugate în video. **Plan spotlights with AI** actualizează doar efectele pentru camera existentă. Zero efecte este un rezultat valid. Efectele editate manual se păstrează, iar **Restore previous camera plan** recuperează camera și efectele împreună. Planificarea și verificarea vizuală pot consuma credit API; exportul folosește selecțiile salvate și nu face apeluri AI suplimentare. Integrarea folosește [răspunsuri structurate](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) și [imagini de intrare](https://developers.openai.com/api/docs/guides/images-vision).
+
+Verificarea include imaginea originală, detaliul, masca verde și cadrul video real. AI-ul poate corecta o singură dată selecția folosind coordonatele detaliului mărit; rezultatul este verificat din nou, apoi acceptat sau omis. Masca acceptată rămâne editabilă. Verificarea AI reduce erorile, însă previzualizarea vizuală înainte de publicare rămâne necesară.
+
+Efectul opțional **Spotlight** păstrează culoarea unui detaliu și reduce culoarea fundalului. Adaugă un moment la poziția curentă, încadrează strâns obiectul, apoi folosește **Create selection**. Verifică atât suprapunerea verde, cât și rezultatul alăturat; **Keep / Remove** corectează părțile incluse. Refă selecția după corecții și salvează pachetul înainte de export. Selecția este calculată local, fără tokeni API. Culorile foarte apropiate dintre obiect și fundal pot necesita mai multe corecții; verificarea geometrică nu certifică izolarea artistică a obiectului.
+
+Folosește momente de circa 2–4 secunde, motivate de narațiune, cu tranziția progresivă implicită. Efectele urmăresc imaginea în timpul mișcării camerei. Schimbarea încadrării este opțională și dezactivată implicit; două selecții active simultan își păstrează culoarea. Exportul cere refacerea unei selecții modificate sau lipsă și păstrează fișierul video anterior dacă operația eșuează.
 
 1. Creezi proiectul, încarci imaginea și confirmi drepturile de utilizare.
 2. Rulezi cercetarea și analiza vizuală, apoi verifici sursele.
@@ -38,7 +121,13 @@ Aplicația este disponibilă la `http://127.0.0.1:3000`.
 4. Încarci voice-over-ul și, opțional, o piesă muzicală licențiată.
 5. Generezi subtitrările temporizate din scenariul aprobat, le verifici și randezi MP4-ul.
 
-Motorul local folosește Faster-Whisper pentru timpi la nivel de cuvânt și aliniază rezultatul la scenariul aprobat. Prima utilizare descarcă modelul de voce selectat. Dacă alinierea nu este disponibilă, aplicația folosește temporizarea proporțională și afișează avertismentul în datele proiectului.
+Motorul local folosește Faster-Whisper pentru timpi la nivel de cuvânt și aliniază rezultatul la scenariul aprobat. Prima utilizare descarcă modelul de voce selectat. Modul Auto detectează GPU-ul disponibil. Dacă alinierea nu este disponibilă, aplicația folosește temporizarea proporțională și afișează un avertisment în editor. Subtitrările SRT editate manual devin sursa folosită la export; nu mai sunt înlocuite cu vechii timpi pe cuvinte.
+
+Editările au copii locale de recuperare, inclusiv după reîncărcarea paginii. „Restore previous draft” recuperează o versiune anterioară; copia trebuie verificată și salvată înainte de export. Schimbarea artistului, imaginii, surselor sau scenariului invalidează rezultatele dependente. Fișierul exportului anterior rămâne pe disc, dar nu este oferit drept rezultat curent.
+
+Exportul oferă 1080p la 30/60 fps și previzualizare rapidă la 540p/30 fps. Vocea este măsurată și normalizată, iar muzica este redusă automat în timpul vorbirii. Operațiile incompatibile pe același proiect sunt blocate. Progresul este afișat pe etape și operațiile lungi pot fi anulate.
+
+Randarea produce un fișier temporar și verifică dimensiunile, durata, fluxul audio și decodarea înainte să înlocuiască `final.mp4`. O eroare sau anulare păstrează exportul anterior. Rezultatele AI indisponibile nu sunt înlocuite cu descrieri vizuale sau scenarii prestabilite.
 
 Analiza imaginii combină regiunile semantice Gemini cu saliență locală, detectarea fețelor, eliminarea regiunilor duplicate și calcularea unui zoom sigur pentru 9:16 sau 16:9. Heatmap-ul și regiunile verificate sunt vizibile în editor.
 
@@ -57,6 +146,28 @@ Build-ul necesită Rust și Visual Studio Build Tools cu workload-ul C++. `prepa
 ## Verificări importante
 
 - Gemini și Wikipedia nu dovedesc autenticitatea, autorul sau data unei lucrări. Verifică sursele primare.
-- Cheia introdusă în interfață este stocată în profilul local al ferestrei desktop.
+- Cheile vechi găsite în profilul curent al browserului sunt migrate în stocarea criptată. Dacă versiunea veche folosea alt profil sau alt port, poate fi necesară reintroducerea lor. Pe alte sisteme decât Windows, cheile sunt păstrate doar în memoria sesiunii.
 - Folosește numai imagini și muzică pentru care ai drepturi sau o licență compatibilă.
 - Aplicația raportează o eroare dacă FFmpeg nu poate produce un fișier video; nu creează rezultate-placeholder.
+
+## Verificări automate
+
+```powershell
+npm run lint
+npm test
+npm run build
+npm run build:desktop-server
+cargo check --offline --manifest-path src-tauri/Cargo.toml
+```
+
+`npm test` rulează testele motorului, testele API cu fișiere sintetice și testul de browser cu Microsoft Edge instalat. Acestea folosesc directoare temporare și nu apelează servicii AI reale. Acoperă corectarea subtitrărilor, exporturi reale, păstrarea rezultatului anterior la eroare/anulare, revizii concurente, criptarea cheilor și recuperarea editărilor din browser. Pentru testul de browser separat: `npm run test:browser`.
+
+După build, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/desktop-smoke.ps1` verifică pornirea executabilului nativ, identitatea backend-ului, componentele incluse și oprirea backend-ului la închiderea ferestrei. Testul folosește propriul director de date și păstrează logurile în `.engine-test/native-*`.
+
+API-ul local cere sesiunea creată prin pagina principală și respinge originile și gazdele externe. Un client de dezvoltare trebuie să citească tokenul `studio-token` din pagina principală și să-l trimită în antetul `X-Studio-Token`. Actualizările pot trimite revizia proiectului în `If-Match`; o revizie veche primește HTTP 412.
+
+## Diagnosticarea gener?rii AI
+
+?Model installed? ?i ?key saved? descriu configura?ia local?; nu confirm? un apel AI reu?it. La generarea scenariului, Ollama ?i Gemini primesc schema JSON explicit?, iar Groq prime?te schema ?n instruc?iuni. R?spunsurile cu structur? invalid? sunt re?ncercate o singur? dat? cu explica?ia c?mpurilor respinse. E?ecul final afi?eaz? separat motivele furnizorilor, f?r? cheile API ?i f?r? a ?nlocui scenariul anterior.
+
+Referin?e pentru formatul structurat: [Ollama](https://docs.ollama.com/capabilities/structured-outputs), [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).
