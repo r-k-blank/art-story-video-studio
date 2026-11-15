@@ -5,9 +5,16 @@ import re
 import copy
 from dataclasses import dataclass
 from typing import Any
-from .camera_framing import region_framing, framing_change, viewport, region_zoom, crop_fractions
+from .camera_framing import (JOINABLE_MOTIONS, box_share_inside, region_framing, framing_change, viewport, region_zoom,
+                             resolution_zoom_limit, visible_fraction)
 
 PACING = {"calm": (4.8, 2.4, 7.0), "balanced": (3.8, 2.0, 5.6), "detailed": (2.9, 1.8, 4.4)}
+# Below this viewport share, a named subject counts as off screen.
+SUBJECT_VISIBLE_SHARE = .5
+# A hard cut between framings closer than this is a jump cut, not an edit.
+JUMP_CUT_CHANGE = .3
+# Framings closer than this read as the same shot when they return.
+RETURN_CHANGE = .2
 
 def _pacing(document: dict[str, Any]) -> tuple[float, float, float]:
     return PACING.get(str(document.get("camera_pacing", "detailed")), PACING["detailed"])
@@ -26,7 +33,37 @@ STOP_WORDS = {
     "at", "by", "as", "from", "into", "his", "her", "its", "our", "your", "their",
     "this", "that", "is", "was", "were", "are", "be", "been", "being", "it", "they",
     "he", "she", "we", "you", "i", "not", "so", "than", "then", "there", "here",
+    "these", "those", "him", "them", "who", "what", "which", "has", "have", "had", "does", "do", "did",
+    "can", "will", "would", "about", "after", "before", "over", "under", "through", "around",
+    "across", "between", "against", "along", "off", "out", "down", "up",
+    # Descriptive and relational words name no subject on their own: "small"
+    # must not send the camera to a "small picture" during "these small turns".
+    # Mirrored by meaningfulTokens in region-matching.ts; keep both in step.
+    "small", "large", "big", "little", "tall", "dark", "pale", "bright", "brighter", "light",
+    "open", "closed", "right", "left", "lower", "upper", "behind", "beside", "above", "below",
+    "near", "toward", "towards", "two", "three", "four", "more", "one", "first", "second",
+    "last", "other", "another", "same", "own", "still", "just", "back", "front", "side",
+    "part", "partly", "full", "whole",
 }
+
+IRREGULAR_PLURALS = {
+    "children": "child", "men": "man", "women": "woman", "people": "person", "feet": "foot",
+    "teeth": "tooth", "mice": "mouse", "geese": "goose", "oxen": "ox", "knives": "knife",
+    "wives": "wife", "leaves": "leaf", "lives": "life", "wolves": "wolf", "halves": "half",
+    "shelves": "shelf", "loaves": "loaf", "scarves": "scarf", "calves": "calf",
+}
+
+
+def _singular(word: str) -> str:
+    if word in IRREGULAR_PLURALS:
+        return IRREGULAR_PLURALS[word]
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith(("ches", "shes", "sses", "xes")):
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
 
 ACTION_WORDS = {
     "draw", "draws", "drawing", "touch", "touches", "hold", "holds", "holding", "reach",
@@ -55,7 +92,100 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 def _tokens(value: Any) -> set[str]:
     words = re.findall(r"[a-z0-9']+", str(value or "").lower())
-    return {word[:-2] if word.endswith("'s") else word for word in words if word not in STOP_WORDS}
+    singular = {_singular(word[:-2] if word.endswith("'s") else word) for word in words}
+    return {word for word in singular if word not in STOP_WORDS}
+
+
+def _subject_tokens(region: dict[str, Any]) -> set[str]:
+    """The curated words that identify a region: its label and keywords, never
+    its free-text reason, which may mention neighbouring subjects."""
+    return _tokens(" ".join([str(region.get("label", region.get("focus_label", ""))),
+                             " ".join(region.get("keywords") or [])]))
+
+
+def _named_region(text: str, regions: list[dict[str, Any]], current_id: str | None,
+                  exclude_ids: set[str] | None = None) -> dict[str, Any] | None:
+    """The region the spoken words clearly name, or None.
+
+    Clear means at least two of the region's subject words, or one word of its
+    label that no other region uses, and a score margin over the current
+    region. A single shared or descriptive word never moves the camera.
+    """
+    text_tokens = _tokens(text)
+    if not text_tokens:
+        return None
+    counts: dict[str, int] = {}
+    for region in regions:
+        for token in _subject_tokens(region):
+            counts[token] = counts.get(token, 0) + 1
+    current = next((region for region in regions if region.get("id") == current_id), None)
+    current_score = _region_score(text, current) if current else 0.0
+    excluded = {current_id, "region-overview", *(exclude_ids or set())}
+    best: dict[str, Any] | None = None
+    best_score = -math.inf
+    for region in regions:
+        if region.get("id") in excluded:
+            continue
+        overlap = text_tokens & _subject_tokens(region)
+        label_tokens = _tokens(region.get("label", region.get("focus_label", "")))
+        unique = any(token in label_tokens and counts.get(token) == 1 for token in overlap)
+        if len(overlap) < 2 and not unique:
+            continue
+        score = _region_score(text, region)
+        if score > current_score + 2 and score > best_score:
+            best, best_score = region, score
+    return best
+
+
+def _show_named_subjects(beats: list[dict[str, Any]], regions: list[dict[str, Any]], document: dict[str, Any]) -> list[str]:
+    """Keep what the words name on screen while it is said.
+
+    When a shot's narration clearly names another verified region that its
+    final framing does not show, the shot becomes a continuous journey from its
+    planned framing to that subject. The opening keeps the hook's framing; a
+    subject that is already the shot's origin is on screen when it is named.
+    """
+    repairs: list[str] = []
+    source_aspect = float(document.get("source_aspect", 1.0))
+    target_aspect = 16 / 9 if document.get("format") == "horizontal" else 9 / 16
+    by_id = {str(region.get("id")): region for region in regions if region.get("id")}
+    for index, beat in enumerate(beats):
+        if index == 0:
+            continue
+        current_id = str(beat.get("region_id"))
+        named = _named_region(str(beat.get("narration_excerpt", "")), regions, current_id,
+                              {str(beat.get("from_region_id"))} if beat.get("from_region_id") else set())
+        if not named or visible_fraction(named, beat, source_aspect, target_aspect) >= SUBJECT_VISIBLE_SHARE:
+            continue
+        # A detail inside the named subject (the man within "man and woman
+        # turning toward him") already shows that subject; the closer view stays.
+        current = by_id.get(current_id)
+        if current and box_share_inside(current, named) >= SUBJECT_VISIBLE_SHARE:
+            continue
+        size = str(beat.get("shot_size", "medium")).lower()
+        small = float(named.get("width") or 0) * float(named.get("height") or 0) < .02 or named.get("kind") == "face"
+        framing = region_framing(named, "close" if small else size, source_aspect, target_aspect)
+        origin = by_id.get(current_id, {})
+        motion = str(beat.get("edit_instruction", ""))
+        beat.update({
+            "from_region_id": current_id, "path_from_x": float(beat.get("x", .5)), "path_from_y": float(beat.get("y", .5)),
+            "path_from_zoom": float(beat.get("zoom", 1.0)),
+            "region_id": named.get("id"), "focus_label": named.get("label", "Visual detail"),
+            "x": _clamp(float(framing["x"]), 0.03, 0.97), "y": _clamp(float(framing["y"]), 0.03, 0.97),
+            "zoom": round(_clamp(float(framing["zoom"]), 1.0, 5.0), 3),
+            "region_kind": named.get("kind", "object"), "keywords": named.get("keywords") or [],
+            "region_confidence": float(named.get("confidence", 0.7)), "framing_quality": float(named.get("quality_score", 0.7)),
+            "shot_size": "close" if small else size, "framing_intent": framing["framing_intent"],
+            "edit_instruction": motion if motion in {"guided_pan", "action_track"} else "continuous_reframe",
+            "subject_source": "spoken words",
+            "mapping_reason": f"Show the spoken subject ({named.get('label', 'detail')}), travelling from {origin.get('label', current_id)}. "
+                              + str(beat.get("mapping_reason", "")),
+        })
+        if index + 1 < len(beats) and beats[index + 1].get("from_region_id") == current_id:
+            beats[index + 1]["from_region_id"] = named.get("id")
+        repairs.append(f"shot {index + 1}: the words name {named.get('label', 'a detail')}, which was off screen; "
+                       f"the camera now travels to it from {origin.get('label', 'the planned framing')}")
+    return repairs
 
 
 def _distance(a: dict[str, Any], b: dict[str, Any]) -> float:
@@ -356,8 +486,25 @@ def _candidate_beats(unit: dict[str, Any], regions: list[dict[str, Any]], source
     return candidates or [dict(source)]
 
 
+def _same_subject(region_a: Any, region_b: Any, by_id: dict[str, dict[str, Any]]) -> bool:
+    """Whether two regions show one subject at two scales: the same region, the
+    overview and anything, or one region mostly inside the other (the man within
+    "man and woman turning toward him"). Bouncing between such framings is a
+    push-pull without new information. Two separate subjects named in turn are
+    a legitimate shot / reverse shot and return False. Unknown geometry counts
+    as the same subject, so the framing check alone decides.
+    """
+    a, b = str(region_a), str(region_b)
+    if a == b or "region-overview" in (a, b):
+        return True
+    first, second = by_id.get(a), by_id.get(b)
+    if not first or not second:
+        return True
+    return box_share_inside(first, second) >= SUBJECT_VISIBLE_SHARE or box_share_inside(second, first) >= SUBJECT_VISIBLE_SHARE
+
+
 def _candidate_score(candidate: dict[str, Any], unit: dict[str, Any], previous: dict[str, Any] | None,
-                     sequence: list[dict[str, Any]]) -> float:
+                     sequence: list[dict[str, Any]], by_id: dict[str, dict[str, Any]] | None = None) -> float:
     score = float(candidate.get("framing_quality", 0.5)) * 2.0 + float(candidate.get("region_confidence", 0.5))
     score += min(7.0, _region_score(unit["text"], candidate)) * 0.55
     if candidate.get("region_id") == unit.get("preferred_region_id"):
@@ -405,18 +552,27 @@ def _candidate_score(candidate: dict[str, Any], unit: dict[str, Any], previous: 
             score -= 0.65
     if len(sequence) >= 2 and all(beat.get("region_id") == candidate.get("region_id") for beat in sequence[-2:]):
         score -= 2.3
+    # A-B-A-B on one subject: returning to the view of two shots ago, right after
+    # the previous shot also returned, is a push-pull; a new detail scores higher.
+    if (len(sequence) >= 3 and candidate.get("region_id") == sequence[-2].get("region_id")
+            and abs(float(candidate.get("zoom", 1)) - float(sequence[-2].get("zoom", 1))) < .2
+            and sequence[-1].get("region_id") == sequence[-3].get("region_id")
+            and sequence[-1].get("region_id") != candidate.get("region_id")
+            and _same_subject(candidate.get("region_id"), sequence[-1].get("region_id"), by_id or {})):
+        score -= 3.0
     return score
 
 
 def _global_select(timeline: list[dict[str, Any]], regions: list[dict[str, Any]], beats: list[dict[str, Any]],
                    format_name: str) -> list[dict[str, Any]]:
     beam: list[tuple[float, list[dict[str, Any]]]] = [(0.0, [])]
+    by_id = {str(region.get("id")): region for region in regions if region.get("id")}
     for unit in timeline:
         expanded: list[tuple[float, list[dict[str, Any]]]] = []
         for total, sequence in beam:
             previous = sequence[-1] if sequence else None
             for candidate in _candidate_beats(unit, regions, beats, format_name, previous):
-                expanded.append((total + _candidate_score(candidate, unit, previous, sequence), sequence + [candidate]))
+                expanded.append((total + _candidate_score(candidate, unit, previous, sequence, by_id), sequence + [candidate]))
         beam = sorted(expanded, key=lambda item: item[0], reverse=True)[:16]
     return beam[0][1] if beam else []
 
@@ -461,9 +617,15 @@ def _director_select(document: dict[str, Any], timeline: list[dict[str, Any]],
                        "shot_size": "close", "motion": "continuous_reframe", "transition": "continuous",
                        "reason": f"Follow the spoken detail: {text}"}
             elif raw.get("region_id") != "region-overview":
+                # A planned cut to a tighter view of the same subject must stay a
+                # reveal: the pacing piece before it opens up instead of pre-empting it.
+                following = ordered[index + 1] if index + 1 < len(ordered) else None
+                reveal_next = bool(following and following.get("region_id") == raw.get("region_id")
+                                   and str(following.get("transition")) == "hard_cut"
+                                   and str(following.get("shot_size")) in {"close", "macro"})
                 raw = {**raw, "from_region_id": raw["region_id"],
-                       "shot_size": "medium" if raw.get("shot_size") == "close" else "close",
-                       "motion": "slow_push", "transition": "continuous"}
+                       "shot_size": "wide" if reveal_next else ("medium" if raw.get("shot_size") == "close" else "close"),
+                       "motion": "slow_pullback" if reveal_next else "slow_push", "transition": "continuous"}
             else:
                 raw = {**raw, "transition": "continuous"}
         refined.append({**raw, "start_seconds": start, "end_seconds": end})
@@ -574,6 +736,15 @@ def _repair_and_grade(beats: list[dict[str, Any]], duration: float, document: di
             beat["edit_instruction"] = "ambient_drift"
             repairs.append(f"beat {index + 1}: static hold replaced")
             motion = "ambient_drift"
+        # A cut to a framing the viewer is already looking at is a jump cut: the
+        # image twitches without a new idea. The move continues instead; the
+        # duplicate report below still asks the director for a different detail.
+        if previous is not None and _is_cut(beat) and framing_change(previous, beat, source_aspect, target_aspect) < JUMP_CUT_CHANGE:
+            beat["transition"] = "continuous"
+            if "cut" in motion:
+                beat["edit_instruction"] = motion = "continuous_reframe"
+            beat["narrative_energy"] = 0.5
+            repairs.append(f"beat {index + 1}: a hard cut between two nearly identical framings now continues the move")
         # Do not turn travel into a cut simply because two useful details are
         # far apart. A deliberate A-to-B move explains their relationship.
         # Flag moves that exceed their time budget below for editorial review.
@@ -589,8 +760,33 @@ def _repair_and_grade(beats: list[dict[str, Any]], duration: float, document: di
     long_without_event = sum(value > maximum_length + .15 for value in durations)
     short_shots = sum(value < minimum_length - .12 for value in durations[1:])
     distinct_regions = len({beat.get("region_id") for beat in beats if beat.get("region_id")})
-    duplicate_pairs = [index + 1 for index, (a, b) in enumerate(zip(beats, beats[1:])) if framing_change(a, b, source_aspect, target_aspect) < .13]
+
+    def renderer_joins(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        # The renderer continues identical pushes or pullbacks as one motion, so
+        # a split long shot is one movement, not two identical framings.
+        return (str(a.get("edit_instruction")) == str(b.get("edit_instruction")) in JOINABLE_MOTIONS
+                and not _is_cut(b)
+                and all(abs(float(a.get(key, .5)) - float(b.get(key, .5))) <= 1e-9 for key in ("x", "y", "zoom")))
+    duplicate_pairs = [index + 1 for index, (a, b) in enumerate(zip(beats, beats[1:]))
+                       if framing_change(a, b, source_aspect, target_aspect) < .13 and not renderer_joins(a, b)]
     duplicate_framings = len(duplicate_pairs)
+    # A-B-A-B on one subject: the camera pushes in and pulls out on the same
+    # thing instead of finding a new detail. Two separate subjects named in turn
+    # are a shot / reverse shot and are not reported. Each window starts at its first shot.
+    by_id = {str(region.get("id")): region for region in document.get("regions") or [] if region.get("id")}
+    alternation_starts: list[int] = []
+    index = 0
+    while index + 3 < len(beats):
+        a, b, c, d = beats[index:index + 4]
+        if (framing_change(a, b, source_aspect, target_aspect) >= RETURN_CHANGE
+                and framing_change(a, c, source_aspect, target_aspect) < RETURN_CHANGE
+                and framing_change(b, d, source_aspect, target_aspect) < RETURN_CHANGE
+                and _same_subject(a.get("region_id"), b.get("region_id"), by_id)):
+            alternation_starts.append(index + 1)
+            index += 2
+        else:
+            index += 1
+    alternations = len(alternation_starts)
     overview_share = sum(d for d, beat in zip(durations, beats) if beat.get("region_id") == "region-overview") / max(.1, duration)
     rushed_moves = sum(framing_change(a, b, source_aspect, target_aspect) / max(.1, float(b["end_seconds"]) - float(b["start_seconds"])) > 1.1
                        and a.get("region_id") != b.get("region_id")
@@ -598,6 +794,7 @@ def _repair_and_grade(beats: list[dict[str, Any]], duration: float, document: di
                        for a, b in zip(beats, beats[1:]))
     warnings: list[str] = []
     if duplicate_framings: warnings.append(f"Almost identical framings at shot pairs {', '.join(f'{index}-{index + 1}' for index in duplicate_pairs)}; choose a genuinely different verified detail or combine them.")
+    if alternations: warnings.append(f"Shots {', '.join(f'{start}-{start + 3}' for start in alternation_starts)} push in and pull out between the same two framings of one subject; on the return, show a different part of it (face, hand, a neighbour) or another shot size.")
     if overview_share > .42 and len(beats) >= 5: warnings.append("Over 42% of the film repeats the overview; review opportunities for verified details.")
     if rushed_moves: warnings.append(f"{rushed_moves} camera moves cross over 1.1 view widths per second; allow more travel time or use a cut at an actual change of idea.")
     cut_share = cuts / max(1, len(beats) - 1)
@@ -605,10 +802,12 @@ def _repair_and_grade(beats: list[dict[str, Any]], duration: float, document: di
         warnings.append("Almost every shot starts with a cut. Review whether linked objects, gaze or gestures would be clearer as continuous pans; retain cuts when the idea genuinely changes.")
     if short_shots or long_without_event: warnings.append("Some shot durations do not match the selected pacing.")
     cut_dominance_penalty = 8 if len(beats) >= 6 and cut_share >= .8 else 0
-    score = 100 - short_shots * 12 - long_without_event * 10 - duplicate_framings * 9 - rushed_moves * 10 - (15 if overview_share > .42 and len(beats) >= 5 else 0) - cut_dominance_penalty
+    score = (100 - short_shots * 12 - long_without_event * 10 - duplicate_framings * 9 - rushed_moves * 10
+             - min(18, alternations * 6) - (15 if overview_share > .42 and len(beats) >= 5 else 0) - cut_dominance_penalty)
     return beats, {
         "planner": "global-semantic-editor-v3", "quality_score": max(0, score),
         "shots": len(beats), "cuts": cuts, "distinct_regions": distinct_regions,
+        "alternations": alternations, "alternation_starts": alternation_starts,
         "cut_share": round(cut_share, 3),
         "motion_counts": {motion: sum(beat.get("edit_instruction") == motion for beat in beats)
                           for motion in sorted({str(beat.get("edit_instruction", "")) for beat in beats})},
@@ -629,12 +828,13 @@ def plan_edit(document: dict[str, Any]) -> dict[str, Any]:
     image = document.get("image_dimensions") or {}
     source_aspect = float(image.get("width", 1)) / max(1., float(image.get("height", 1)))
     document["source_aspect"] = source_aspect
+    target_aspect = 16 / 9 if document.get("format") == "horizontal" else 9 / 16
+    zoom_limit = (resolution_zoom_limit(float(image["width"]), float(image["height"]), target_aspect)
+                  if image.get("width") and image.get("height") else None)
     for region in regions:
         region["_source_aspect"] = source_aspect
-        if image.get("width") and image.get("height"):
-            bw, bh = crop_fractions(source_aspect, 16 / 9 if document.get("format") == "horizontal" else 9 / 16)
-            output_w, output_h = (1920, 1080) if document.get("format") == "horizontal" else (1080, 1920)
-            region["_max_zoom"] = max(1.25, min(4.2, bw * float(image["width"]) / output_w * 2.2, bh * float(image["height"]) / output_h * 2.2))
+        if zoom_limit is not None:
+            region["_max_zoom"] = zoom_limit
         if region.get("width") and region.get("height") and region.get("id") != "region-overview":
             for suffix, aspect in (("vertical", 9 / 16), ("horizontal", 16 / 9)):
                 safe = region_zoom(float(region["width"]), float(region["height"]), aspect, source_aspect)
@@ -657,7 +857,11 @@ def plan_edit(document: dict[str, Any]) -> dict[str, Any]:
     director_used = bool(selected)
     if not selected:
         selected = _global_select(timeline, regions, source_beats, str(document.get("format", "vertical")))
+    subject_repairs = _show_named_subjects(selected, regions, document)
     repaired, report = _repair_and_grade(selected, duration, document)
+    report["automatic_repairs"] = subject_repairs + list(report.get("automatic_repairs") or [])
+    report["spoken_subject_repairs"] = len(subject_repairs)
+    report["zoom_limit"] = round(zoom_limit, 3) if zoom_limit is not None else None
     provider = (document.get("director_plan") or {}).get("studio_provider", "ai")
     report["planner"] = "narration-camera-editor-v5" if director_used else "global-semantic-editor-v5-local"
     report["director_source"] = f"{provider}-multimodal" if director_used else "local-fallback"

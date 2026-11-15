@@ -199,3 +199,79 @@ test("import bounds and inherited property names cannot masquerade as supported 
   assert.throws(() => parseObservationImport({ format: "json", data: "x".repeat(1024 * 1024 + 1) }, [value]), /no larger/);
   assert.throws(() => importRows(Array(1001).fill(row(value)), [value]), /1–1,000/);
 });
+
+// The fixtures below use the structure the Studio really saves: hooks under
+// story.brief.hooks, narrative beats in package.story and the mix report in render.
+function narrativeProject() {
+  const hookText = "Follow the hand. It never rests.";
+  const beats = [
+    { role: "hook", excerpt: hookText, region_id: "hand", claim_ids: ["claim-1"] },
+    { role: "reward", excerpt: "The brush links the people.", region_id: "hand", claim_ids: ["claim-1"] },
+    { role: "payoff", excerpt: "In the end the studio answers the question.", region_id: "people", claim_ids: ["claim-1"] },
+  ];
+  const script = beats.map(beat => beat.excerpt).join(" ");
+  const words = script.split(/\s+/).map((word, index) => ({ word, start: 1 + index * .5, end: 1.4 + index * .5 }));
+  const value: any = project();
+  value.package.script = script;
+  value.package.story = { brief_id: "b".repeat(64), hook_id: "hook-2", evidence_version: "e".repeat(64), narrative_beats: beats };
+  value.story = { brief_id: "b".repeat(64), selected_hook_id: "hook-2", evidence_version: "e".repeat(64),
+    brief: { hooks: [{ id: "hook-1", text: "Another opening." }, { id: "hook-2", text: hookText }, { id: "hook-3", text: "A third opening." }] } };
+  value.captions = { method: "faster-whisper-script-align-v1", words };
+  return { value, hookText, words };
+}
+function mixedProject(policy: any = {}, report: any = {}) {
+  const { value } = narrativeProject();
+  value.music_filename = "music.mp3"; value.render.music_used = true;
+  value.render.sound_mix_report = { version: 1, policy: { voice_policy: "preserve-master", target_lufs: -16, music_gain: .12, music_during_ending: true,
+    voice_auditioned: false, silent_video_reviewed: false, ...policy }, voice: { applied_gain_db: 0 }, music_used: true, accents: [], ...report };
+  return value;
+}
+
+test("the selected story hook is recorded whole from the saved brief, not cut at its first sentence", () => {
+  const { value, hookText } = narrativeProject();
+  const saved = buildExportManifest(value);
+  assert.equal(saved.story.hook_origin, "stored"); assert.equal(saved.story.hook_text, hookText);
+  assert.equal(saved.controls.script_body, experimentHash(value.package.script.slice(hookText.length).trim()));
+  // A hook from another brief, or one the script no longer starts with, is not trusted.
+  const otherBrief = structuredClone(value); otherBrief.story.brief_id = "c".repeat(64);
+  assert.equal(buildExportManifest(otherBrief).story.hook_origin, "first-sentence");
+  const rewritten = structuredClone(value); rewritten.package.script = `A new opening. ${value.package.script}`;
+  assert.equal(buildExportManifest(rewritten).story.hook_text, "A new opening.");
+});
+
+test("the reveal time is the aligned start of the payoff passage and stays unknown when the alignment is stale", () => {
+  const { value, words } = narrativeProject();
+  const saved = buildExportManifest(value);
+  // Six hook words and five reward words precede the payoff.
+  assert.equal(saved.story.reveal_seconds, words[11].start); assert.equal(saved.story.reveal_origin, "narrative-payoff-alignment");
+  assert.notEqual(saved.factors.reveal, null);
+  assert.doesNotMatch(saved.notes.join(" "), /No explicit reveal timestamp/);
+  const manualCaptions = structuredClone(value); manualCaptions.captions.words = [];
+  const editedScript = structuredClone(value); editedScript.captions.words[3].word = "Somebody";
+  const noPayoff = structuredClone(value); noPayoff.package.story.narrative_beats.at(-1).role = "detail";
+  for (const stale of [manualCaptions, editedScript, noPayoff]) {
+    const result = buildExportManifest(stale);
+    assert.equal(result.story.reveal_seconds, null); assert.equal(result.story.reveal_origin, "unavailable"); assert.equal(result.factors.reveal, null);
+  }
+});
+
+test("the mix factor follows the sound actually rendered, not review flags or unused music settings", () => {
+  const hashes = { music: "c".repeat(64) };
+  const base = buildExportManifest(mixedProject(), { artifactHashes: hashes });
+  assert.deepEqual(base.mix.settings, { voice_policy: "preserve-master", target_lufs: -16, music_gain: .12, music_during_ending: true, applied_voice_gain_db: 0, accents: [] });
+  const louder = buildExportManifest(mixedProject({ music_gain: .2 }), { artifactHashes: hashes });
+  const gained = buildExportManifest(mixedProject({ voice_policy: "measured-gain" }, { voice: { applied_gain_db: 2.5 } }), { artifactHashes: hashes });
+  const accented = buildExportManifest(mixedProject({}, { accents: [{ id: "x", asset_id: "y", start_seconds: 20, duration_seconds: 1, gain_db: -18, kind: "musical-tone" }] }), { artifactHashes: hashes });
+  for (const changed of [louder, gained, accented]) assert.notEqual(changed.factors.mix, base.factors.mix);
+  const reviewed = buildExportManifest(mixedProject({ voice_auditioned: true, silent_video_reviewed: true }), { artifactHashes: hashes });
+  assert.equal(reviewed.factors.mix, base.factors.mix, "listening attestations do not change the audio");
+  // Without music in the export, a saved music level cannot distinguish two identical mixes.
+  const silent = (gain: number) => { const value = mixedProject({ music_gain: gain }, { music_used: false }); value.render.music_used = false; return buildExportManifest(value); };
+  assert.equal(silent(.12).factors.mix, silent(.2).factors.mix);
+  // A mix-only comparison is recognised as a changed mix instead of "did not change".
+  const left = buildExportManifest(mixedProject(), { artifactHashes: { ...hashes, video: "1".repeat(64) } });
+  const right = buildExportManifest(mixedProject({ music_gain: .2 }), { artifactHashes: { ...hashes, video: "2".repeat(64) } });
+  const result = compareVariants([left, right], [], { left_variant_id: left.variant_id, right_variant_id: right.variant_id, variable: "mix",
+    metric: "completion_rate", window: "24h", platform: "youtube_shorts" });
+  assert.doesNotMatch(result.confounds.join(" "), /mix did not change/);
+});

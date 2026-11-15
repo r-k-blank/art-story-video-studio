@@ -92,7 +92,7 @@
                 <button type="button" class="preset-btn" data-sec="180" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">3 min</button>
               </div>
             </div>
-            <span id="target-words-hint" class="hint" style="margin-top:4px; display:block;">🎯 Target narration speed: ~132 words for 60s video (~2.2 words/sec).</span>
+            <span id="target-words-hint" class="hint" style="margin-top:4px; display:block;">🎯 Target narration speed: ~150 words for 60s video (~2.5 words/sec, measured on real voice-overs).</span>
           </label>
           <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
           <label class="wide">Your script manual / editorial instructions<textarea name="manual_notes" rows="4" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
@@ -258,8 +258,8 @@
 
               <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
               <div id="presentation-settings-host"></div>
-              <label>Export quality<select id="render-profile"><option value="final">Final ? 1080p</option><option value="preview">Quick preview ? 540p / 30 fps</option></select></label>
-              <label>Frame rate<select id="render-fps"><option value="30">30 fps ? faster export</option><option value="60" selected>60 fps ? smoother movement</option></select></label>
+              <label>Export quality<select id="render-profile"><option value="final">Final — 1080p</option><option value="preview">Quick preview — 540p / 30 fps</option></select></label>
+              <label>Frame rate<select id="render-fps"><option value="30">30 fps — faster export</option><option value="60" selected>60 fps — smoother movement</option></select></label>
               <button id="render-button" class="primary" disabled>Render final MP4</button>
             </div>
           </div>

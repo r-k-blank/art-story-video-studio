@@ -39,7 +39,7 @@ async function fixture(options: { pronunciation?: boolean } = {}) {
     { id: "p1", text, voice_id: JOSEFF_VOICE_ID, engine: "indextts", seed: 123, speed: 1, preset: "index_calm", reason: "Calm native fixture" },
   ] };
   const compiled = compileVoiceDirection({ text, canonicalPlan, profiles: Object.entries(APPROVED_VOICE_PRESETS).map(([id, engine]) => ({ id, engine, label: id, description: id })), catalog_sha256: source.catalog_sha256,
-    profile_id: "joseff_documentary_v1", beats: [{ role: "hook", excerpt: text }] });
+    profile_id: "joseff_documentary_v1", intensity: "restrained", beats: [{ role: "hook", excerpt: text }] });
   const prepare = async (plan: VoicePlan, frequency: number, direction?: any) => {
     const operationId = randomUUID(), planId = randomUUID(), request = { external_request_id: `studio:${projectId}:${operationId}`, text, voice_id: JOSEFF_VOICE_ID, engine: "indextts", direction_mode: plan.mode,
       paragraphs: plan.paragraphs, plan_source: plan.source, seed: 456, speed: 1, cleanup: false };

@@ -14,7 +14,7 @@ function fixture(parts = ["Look closely at the hand.", "The studio links the thr
 
 test("narrative direction preserves native canonical boundaries, text, voice, seeds and default speed", () => {
   const input = fixture(), before = structuredClone(input);
-  const result = compileVoiceDirection(input);
+  const result = compileVoiceDirection({ ...input, intensity: "restrained" });
   assert.deepEqual(input, before);
   for (const [index, row] of result.plan.paragraphs.entries()) {
     const original = input.canonicalPlan.paragraphs[index];
@@ -23,6 +23,14 @@ test("narrative direction preserves native canonical boundaries, text, voice, se
   assert.deepEqual(result.plan.paragraphs.map(row => row.preset), ["index_tense_subtle", "index_calm", "index_calm"]);
   assert.equal(result.direction.story_alignment, "exact");
   assert.equal(result.direction.perceptual_approval, "requires-human-comparison");
+});
+
+test("without a chosen intensity the saved voice keeps its native calm delivery, pace and pause", () => {
+  // The hook passage says "Look closely": any other intensity would add an accent here.
+  const result = compileVoiceDirection(fixture());
+  assert.equal(result.direction.intensity, "calm"); assert.equal(result.direction.speed, 1); assert.equal(result.direction.pause_ms, 200);
+  assert.ok(result.plan.paragraphs.every(row => row.preset === "index_calm" && row.speed === 1));
+  assert.ok(result.direction.passages.every(row => row.source === "baseline"));
 });
 
 test("a native passage spanning multiple story roles is not split and gives the payoff a calm delivery", () => {
@@ -52,10 +60,27 @@ test("missing narrative beats produce an honest stable baseline", () => {
 });
 
 test("stale, rewritten or out-of-order narrative excerpts cannot direct another approved script", () => {
-  const input = fixture();
+  const input = { ...fixture(), intensity: "restrained" as const };
   assert.throws(() => compileVoiceDirection({ ...input, beats: [{ role: "hook", excerpt: "Look at a different hand." }] }), /no longer match/);
   assert.throws(() => compileVoiceDirection({ ...input, beats: [...input.beats].reverse() }), /no longer match/);
   assert.throws(() => compileVoiceDirection({ ...input, beats: [input.beats[0]] }), /do not cover/);
+  assert.throws(() => compileVoiceDirection({ ...input, intensity: "clear", beats: [input.beats[0]] }), /choose calm intensity/);
+});
+
+test("a manually edited script can still use the native calm voice; old story beats are ignored, not applied", () => {
+  // After the editor rewrites a sentence, the saved story beats no longer partition the script.
+  const input = fixture(), staleBeats = [{ role: "hook" as const, excerpt: "Look closely at the old hand." }, ...input.beats.slice(1)];
+  for (const beats of [staleBeats, [...input.beats].reverse(), [input.beats[0]]]) {
+    for (const options of [{}, { intensity: "calm" as const }, { intensity: "clear" as const, profile_id: "calm_v1" }]) {
+      const result = compileVoiceDirection({ ...input, ...options, beats });
+      assert.ok(result.plan.paragraphs.every(row => row.preset === "index_calm"));
+      assert.equal(result.direction.story_alignment, "unavailable"); assert.ok(result.direction.passages.every(row => row.roles.length === 0));
+      assert.match(result.direction.notes.join(" "), /earlier version of this script/);
+    }
+  }
+  // Malformed beats are still an error at any intensity.
+  assert.throws(() => compileVoiceDirection({ ...input, beats: [{ role: "villain", excerpt: "x" }] as any }), /supported role/);
+  assert.throws(() => compileVoiceDirection({ ...input, beats: "all" as any }), /beats are invalid/);
 });
 
 test("canonical row text changes and arbitrary row payload overrides are rejected", () => {
@@ -78,7 +103,7 @@ test("negated threats and mere historical conflict never select anger or heighte
 test("clear intensity requires an explicit choice and accents remain limited", () => {
   const parts = Array.from({ length: 12 }, (_, i) => `Look at the hidden detail number ${i + 1}.`), input = fixture(parts);
   input.beats = parts.map(excerpt => ({ role: "hook", excerpt }));
-  const normal = compileVoiceDirection(input), clear = compileVoiceDirection({ ...input, intensity: "clear" });
+  const normal = compileVoiceDirection({ ...input, intensity: "restrained" }), clear = compileVoiceDirection({ ...input, intensity: "clear" });
   assert.equal(normal.plan.paragraphs.filter(row => row.preset === "index_tense_subtle").length, 4);
   assert.equal(clear.plan.paragraphs.filter(row => row.preset === "index_tense_clear").length, 4);
   assert.equal(compileVoiceDirection({ ...input, intensity: "calm" }).plan.paragraphs.filter(row => row.preset !== "index_calm").length, 0);

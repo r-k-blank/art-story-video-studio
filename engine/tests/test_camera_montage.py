@@ -111,6 +111,23 @@ class CameraMontageTests(unittest.TestCase):
         self.assertAlmostEqual(path[90, 2], 1.8)
         self.assertGreater(path[-1, 2], path[90, 2])
 
+    def test_opening_push_shows_its_subject_from_the_first_frame(self):
+        # The story camera opens with a push: the hook's evidence must be on
+        # screen at 0.0 s, not reached only when the hook sentence has ended.
+        def opening(instruction):
+            path, _ = build_camera_path({"fps": 30, "duration": 8, "beats": [
+                {"start_seconds": 0, "end_seconds": 4, "x": .25, "y": .7, "zoom": 2.1, "edit_instruction": instruction},
+                {"start_seconds": 4, "end_seconds": 8, "x": .6, "y": .4, "zoom": 1.4, "edit_instruction": "smooth_focus"},
+            ]})
+            return path
+        push = opening("slow_push")
+        np.testing.assert_allclose(push[0, :2], [.25, .7], atol=1e-9)
+        self.assertGreaterEqual(push[0, 2], 2.1 * .9 - 1e-9)
+        self.assertGreater(push[119, 2], push[0, 2])
+        # A reframe opening starts on the whole artwork and spends the hook travelling.
+        reframe = opening("smooth_focus")
+        np.testing.assert_allclose(reframe[0], [.5, .5, 1.0], atol=1e-9)
+
     def test_continuous_boundary_never_jumps_to_a_path_anchor(self):
         path, report = build_camera_path({"fps": 30, "duration": 6, "beats": [
             {"start_seconds": 0, "end_seconds": 3, "x": .25, "y": .4, "zoom": 1.4,

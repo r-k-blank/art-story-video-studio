@@ -14,6 +14,10 @@ export const VOICE_DIRECTION_PROFILES = Object.freeze([
   { id: "calm_v1", version: 1, label: "Calm baseline", description: "Stable IndexTTS calm delivery for a controlled comparison.", voice_id: null, perceptual_approval: "requires-human-comparison" },
 ] as const);
 export type DirectionIntensity = "calm" | "restrained" | "clear";
+/** The saved voice is used as MyVoice delivers it: native calm preset, 1.00x,
+ * 200 ms. Emotional accents are added only when an intensity is chosen.
+ */
+export const DEFAULT_DIRECTION_INTENSITY: DirectionIntensity = "calm";
 export type NarrativeVoiceBeat = { role: "hook" | "reward" | "context" | "detail" | "payoff"; excerpt: string };
 export type DirectionOverride = { paragraph_id: string; preset: string; speed?: number; performed_anger?: boolean };
 export type VoiceDirection = {
@@ -53,7 +57,7 @@ export function compileVoiceDirection(input: {
   }
   const profile = VOICE_DIRECTION_PROFILES.find(row => row.id === (input.profile_id ?? "documentary_v1"));
   if (!profile) invalid("Choose a supported versioned voice direction profile.");
-  const intensity = input.intensity ?? "restrained";
+  const intensity = input.intensity ?? DEFAULT_DIRECTION_INTENSITY;
   if (!["calm", "restrained", "clear"].includes(intensity)) invalid("Choose calm, restrained or clear voice intensity.");
   const speed = input.speed ?? 1, pause_ms = input.pause_ms ?? 200;
   if (!Number.isFinite(speed) || speed < .9 || speed > 1.1 || ![200, 280, 360].includes(pause_ms)) invalid("Choose a small pace adjustment and a supported pause between narration passages.");
@@ -72,16 +76,27 @@ export function compileVoiceDirection(input: {
   });
   if (!/^\s*$/.test(text.slice(cursor))) invalid("Canonical passages must include the entire approved text.");
 
-  let beatCursor = 0;
   if (input.beats !== undefined && (!Array.isArray(input.beats) || input.beats.length > 100)) invalid("Narrative voice beats are invalid.");
-  const beats = (input.beats ?? []).map(beat => {
+  for (const beat of input.beats ?? []) {
     if (!beat || !["hook", "reward", "context", "detail", "payoff"].includes(beat.role) || typeof beat.excerpt !== "string" || !beat.excerpt.trim()) invalid("Narrative voice beats must contain an exact script excerpt and supported role.");
+  }
+  // Story beats can only add accents. A calm delivery uses none, so beats left
+  // over from before a manual script edit never direct it and never block it.
+  const accentsRequested = profile.id !== "calm_v1" && intensity !== "calm";
+  let beatCursor = 0, mismatch: "" | "order" | "coverage" = "";
+  let beats: { role: NarrativeVoiceBeat["role"]; start: number; end: number }[] = [];
+  for (const beat of input.beats ?? []) {
     const start = text.indexOf(beat.excerpt, beatCursor);
-    if (start < beatCursor || !/^\s*$/.test(text.slice(beatCursor, start))) invalid("The narrative beats no longer match this script. Refresh the story or use a calm plan.");
+    if (start < beatCursor || !/^\s*$/.test(text.slice(beatCursor, start))) { mismatch = "order"; break; }
     beatCursor = start + beat.excerpt.length;
-    return { role: beat.role, start, end: beatCursor };
-  });
-  if (beats.length && !/^\s*$/.test(text.slice(beatCursor))) invalid("The narrative beats do not cover this exact script. Refresh the story or use a calm plan.");
+    beats.push({ role: beat.role, start, end: beatCursor });
+  }
+  if (!mismatch && beats.length && !/^\s*$/.test(text.slice(beatCursor))) mismatch = "coverage";
+  if (mismatch && accentsRequested) {
+    invalid(mismatch === "order" ? "The narrative beats no longer match this script. Refresh the story or choose calm intensity."
+      : "The narrative beats do not cover this exact script. Refresh the story or choose calm intensity.");
+  }
+  if (mismatch) beats = [];
   const overrides = input.overrides ?? [];
   if (!Array.isArray(overrides) || overrides.length > 24) invalid("Use at most 24 passage overrides.");
   const seen = new Set<string>();
@@ -122,7 +137,8 @@ export function compileVoiceDirection(input: {
     offset_unit: "utf16", story_alignment: beats.length ? "exact" : "unavailable", engine_policy: "same-engine", perceptual_approval: "requires-human-comparison",
     notes: ["Direction changes native performance controls only. Text, reference, passage order and seeds stay fixed.", "Human comparison is required to judge identity, clarity, naturalness, continuity and emotional fit.",
       `Narration pace ${speed.toFixed(2)}x with ${pause_ms} ms between canonical passages; sentence text and punctuation stay unchanged.`,
-      ...(beats.length ? [] : ["Exact narrative beats are unavailable; the compiler keeps a stable baseline."]),
+      ...(beats.length ? [] : [mismatch ? "The story beats belong to an earlier version of this script; the calm delivery does not use them."
+        : "Exact narrative beats are unavailable; the compiler keeps a stable baseline."]),
       ...(canonicalPlan.engine === "cosyvoice" ? ["CosyVoice has no approved calm preset; no invented calm or warm control is sent."] : [])], passages };
   return { plan: { ...canonicalPlan, mode: "suggested", source: "rules", note: "Studio narrative direction on the native canonical passages. Audition before adoption.", paragraphs }, direction };
 }

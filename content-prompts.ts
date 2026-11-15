@@ -1,0 +1,109 @@
+/** Editorial craft shared by the content prompts (hooks, narration, publishing)
+ * and the local checks that send a weak response back for one correction.
+ * Prompts say what good looks like; checks catch only clear, mechanical faults.
+ */
+
+/** Median speaking rate of the real voice-overs made in this Studio: 2.52 words
+ * per second over 32 projects (the native MyVoice take measured 2.72). Scripts
+ * target it so the voice fills the requested duration instead of falling short.
+ */
+export const NARRATION_WORDS_PER_SECOND = 2.5;
+const WORD_RATE_RANGE = { minimum: 2.0, maximum: 2.9 } as const;
+export function narrationWordTarget(seconds: number) {
+  return { target: Math.round(seconds * NARRATION_WORDS_PER_SECOND),
+    minimum: Math.floor(seconds * WORD_RATE_RANGE.minimum), maximum: Math.ceil(seconds * WORD_RATE_RANGE.maximum) };
+}
+
+export const HOOK_FAMILIES = ["historical_context", "detail_reveal", "relationship", "contrast", "viewer_challenge"] as const;
+export type HookFamily = typeof HOOK_FAMILIES[number];
+
+export const SPOKEN_STYLE = `- Short sentences: mostly 6 to 16 words, never more than 30. Mix lengths; a short sentence after a long one lands harder.
+- Present tense, active verbs, concrete nouns. Say what is visible with confidence; keep "seems", "perhaps" and "as if" for genuine interpretation, at most twice in the whole script.
+- Talk to the viewer sparingly ("look at", "now follow"), at most three times.
+- Plain words instead of art jargon. If a source uses an unfamiliar term, explain it only with what the supplied sources say about it, or let the story show it ("a man back from exile"); never define it from general knowledge.
+- Name people and things the way a viewer would see them: "the man in the doorway", not "the arriving figure".
+- Written for a voice and for captions: no parentheses, brackets, slashes, ampersands, percent signs or abbreviations such as e.g., etc. or c.; years as four digits and ranges as "from 1884 to 1888"; spell out small numbers.
+- Never say production words: hook, reward, payoff, beat, region, evidence, central question.`;
+
+export const HOOK_CRAFT = `WHAT A STRONG HOOK SOUNDS LIKE
+- First sentence: 6 to 14 words that work on their own and name something concrete the first frame shows. An optional second short sentence sharpens the question. 6 to 24 words in total.
+- Specific to this painting: if the line could open a video about a hundred other paintings, rewrite it.
+- It opens one question that the video will answer, and the ending must answer exactly that question.
+- Plain spoken English, present tense, active verbs, confident about what is visible.
+Weak → strong (the pattern only; never reuse the wording):
+- "This painting shows a family in a room." → "Nobody in this room expected the man in the doorway."
+- "Notice the interesting details in this portrait." → "Her brush is raised, but the canvas is turned away from us."
+- "Did you know this painting has a hidden meaning?" → "Two legs are disappearing into the sea, and no one looks up."
+AVOID: greetings; "Did you know", "Have you ever", "In this video", "Let's", "Welcome", "Look closely"; opening with the artist's name or a date; "masterpiece", "stunning", "you won't believe"; "secret", "mystery", "hidden meaning" or "nobody notices" unless a source says so; lists of objects; art jargon; semicolons; hedges such as "seems to" or "perhaps" for things that are plainly visible.`;
+
+export const EVIDENCE_RULES = `EVIDENCE RULES
+- Facts, names, dates, identities and events come only from claims with state "supported" or from exact quotes of the source extracts. Copy each quote word for word into source_refs, and never make a quote say more than it does.
+- Keep the sources' own wording for who and what: no definitions of terms, no added labels or qualifiers (political, secret, famous, first) and no background from general knowledge that the evidence does not state.
+- Visual observations describe what is visible; on their own they never establish who someone is, a date or a motive.
+- An interpretation is framed as a reading ("as if", "it feels like").
+- Never invent restoration, painting footage, biography, dialogue, thoughts, motives, hidden objects or events beyond the depicted moment.`;
+
+type Episode = { title?: string; opening?: string };
+/** The editor's own instructions for this project. They shape focus and tone. */
+export function editorialNotesBlock(notes: unknown): string {
+  const text = typeof notes === "string" ? notes.trim().slice(0, 4000) : "";
+  return text ? `\nEDITORIAL NOTES FROM THE EDITOR (follow them for focus, tone and wording; they never override the evidence rules):\n${text}\n` : "";
+}
+/** Recent openings and titles of other projects, so the channel does not repeat one formula. */
+export function recentEpisodesBlock(episodes: unknown): string {
+  const rows = (Array.isArray(episodes) ? episodes : []).slice(0, 8).map((row: Episode) => [row?.title, row?.opening]
+    .filter(value => typeof value === "string" && value.trim()).map(value => String(value).trim().slice(0, 200)).join(" — ")).filter(Boolean);
+  return rows.length ? `\nRECENT EPISODES ON THIS CHANNEL (do not reuse their openings, sentence patterns or title formulas):\n${rows.map(row => `- ${row}`).join("\n")}\n` : "";
+}
+
+/** The editor asked for a sign-off or call to action in the notes. */
+export function notesAllowCallToAction(notes: unknown): boolean {
+  return typeof notes === "string" && /\b(follow|subscribe|sign[- ]?off|call to action|cta|like and)\b/i.test(notes);
+}
+
+const GENERIC_OPENING = /^\W*(did you know|have you ever|ever wondered|in this video|today,? we|welcome|let'?s|this is a painting|this painting (is|was) (painted|created|made))\b/i;
+const CLICKBAIT = /\b(you won'?t believe|mind[- ]?blowing|jaw[- ]?dropping|shocking|insane)\b/i;
+const CALL_TO_ACTION = /\b(follow (us|me|for more)|subscribe|like and (share|subscribe)|smash (that|the)|hit the bell|comment below|let (me|us) know in the comments)\b/i;
+const PRODUCTION_WORDS = /\bthe (hook|reward|payoff|central question)\b|\b(beat|region)[\s_-]?\d+\b|\bregion[-_][a-z0-9_-]+\b/i;
+const HEDGES = /\b(seems?|seemingly|perhaps|maybe|possibly|appears? to|as if)\b/gi;
+/** Text that a voice cannot read cleanly, or that captions would show as symbols. */
+function speechIssues(text: string): string[] {
+  const issues: string[] = [];
+  if (/[()[\]{}]/.test(text)) issues.push("remove parentheses and brackets; say it as a sentence");
+  if (/[&/\\|%#@]/.test(text)) issues.push("write out symbols such as &, /, % or # in words");
+  if (/\d\s*[-–—]\s*\d/.test(text)) issues.push("write number ranges as words, for example \"from 1884 to 1888\"");
+  if (/\b(e\.g|i\.e|etc|vs|approx)\.|\bc\.\s?\d{3,4}\b/i.test(text)) issues.push("replace abbreviations such as e.g., etc. or c. with full words");
+  if (/\p{Extended_Pictographic}/u.test(text)) issues.push("remove emoji");
+  return issues;
+}
+export function sentences(text: string): string[] {
+  return String(text || "").split(/(?<=[.!?]["'”’)]*)\s+/).map(sentence => sentence.trim()).filter(Boolean);
+}
+const wordCount = (text: string) => String(text || "").trim().split(/\s+/).filter(Boolean).length;
+
+/** Mechanical faults in spoken narration. Each message is phrased for the model's correction. */
+export function narrationIssues(script: string, options: { allowCallToAction?: boolean } = {}): string[] {
+  const issues: string[] = [];
+  if (GENERIC_OPENING.test(script)) issues.push("Open with the concrete hook, not a generic phrase such as \"Did you know\", \"Have you ever\", \"In this video\" or \"Let's\".");
+  if (CLICKBAIT.test(script)) issues.push("Remove clickbait wording such as \"you won't believe\" or \"shocking\".");
+  if (!options.allowCallToAction && CALL_TO_ACTION.test(script)) issues.push("Remove the call to action (follow, subscribe, like, comment); the editorial notes do not ask for one.");
+  if (PRODUCTION_WORDS.test(script)) issues.push("Remove production words from the spoken text (the hook, the reward, the payoff, beat or region labels).");
+  for (const issue of speechIssues(script)) issues.push(`For the voice and captions, ${issue}.`);
+  const long = sentences(script).filter(sentence => wordCount(sentence) > 30);
+  if (long.length) issues.push(`Split ${long.length === 1 ? "a sentence" : `${long.length} sentences`} longer than 30 words into shorter spoken sentences.`);
+  if ((script.match(HEDGES) || []).length > 4) issues.push("State what is visible with confidence: use \"seems\", \"perhaps\" or \"as if\" at most twice.");
+  return issues;
+}
+
+/** Faults in one spoken hook. */
+export function hookTextIssues(text: string): string[] {
+  const issues: string[] = [];
+  const total = wordCount(text), first = wordCount(sentences(text)[0] || "");
+  if (total < 6 || total > 24) issues.push("Each hook needs 6 to 24 spoken words.");
+  if (first > 16) issues.push("Each hook's first sentence must work on its own in about three seconds (at most 16 words).");
+  if (GENERIC_OPENING.test(text)) issues.push("A hook cannot open with a generic phrase such as \"Did you know\", \"Have you ever\" or \"In this video\".");
+  if (CLICKBAIT.test(text)) issues.push("Remove clickbait wording from the hooks.");
+  if (PRODUCTION_WORDS.test(text)) issues.push("Spoken hook text must not contain production words or labels such as region IDs; keep the region in opening_region_id.");
+  for (const issue of speechIssues(text)) issues.push(`In the hooks, ${issue}.`);
+  return issues;
+}

@@ -13,6 +13,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .camera_framing import JOINABLE_MOTIONS
+
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, float(value)))
@@ -51,7 +53,7 @@ def _continuous_motion_beats(
     narration, effects, cuts, and the final framing retain their exact times.
     An explicit cut, a gap, or a different subject always starts a new span.
     """
-    joinable = {"slow_push", "micro_push", "slow_pullback", "pull_back", "zoom_out"}
+    joinable = JOINABLE_MOTIONS
     spans: list[tuple[int, dict[str, Any]]] = []
     repairs: list[dict[str, Any]] = []
     for index, beat in enumerate(beats):

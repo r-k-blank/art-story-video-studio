@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Art Story Video Studio 1.2",
-  "version": "1.2.0",
+  "version": "1.2.4",
   "identifier": "studio.artstory.video.v12",
   "build": {
     "frontendDist": "../app/static",

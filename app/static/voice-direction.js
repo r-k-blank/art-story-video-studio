@@ -2,8 +2,8 @@ export function mountVoiceDirection(host, { api, getProject, getVoiceState = () 
   const panel = document.createElement('section'); panel.className = 'voice-direction'; panel.hidden = true;
   panel.innerHTML = `<h3>Voice style &amp; listening comparison</h3><div class="settings-grid">
     <label>Style<select data-field="profile"><option value="joseff_documentary_v1">Joseff documentary</option><option value="documentary_v1">Documentary</option><option value="calm_v1">Calm baseline · IndexTTS</option></select></label>
-    <label>Intensity<select data-field="intensity"><option value="restrained">Restrained</option><option value="calm">Calm</option><option value="clear">Clear accents</option></select></label>
-    <label>Narration pace<input data-field="global-speed" type="number" min="0.9" max="1.1" step="0.01" value="1.04" /></label>
+    <label>Intensity<select data-field="intensity"><option value="calm" selected>Calm · native delivery</option><option value="restrained">Restrained accents</option><option value="clear">Clear accents</option></select></label>
+    <label>Narration pace<input data-field="global-speed" type="number" min="0.9" max="1.1" step="0.01" value="1.00" /></label>
     <label>Pause between story passages<select data-field="pause-ms"><option value="200" selected>Natural · 200 ms</option><option value="280">Clearer · 280 ms</option><option value="360">Long · 360 ms</option></select></label></div>
     <p class="hint">Joseff starts with the MyVoice IndexTTS calm preset at its native 1.00× pace and 200 ms passage pause. Choose an explicit story intensity to add emotional accents; calm is the default. Sentence wording and punctuation stay unchanged. Listen to a new take before adopting it. CosyVoice has no calm preset in the approved catalog.</p>
     <p data-role="direction" class="hint"></p><details><summary>Advanced passage choices</summary><p class="hint">Keep one engine per clip. Anger is available only as an explicit performed emotion; names of historical conflicts do not request anger.</p><div data-role="passages"></div></details>

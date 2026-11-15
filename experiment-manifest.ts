@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { inputError } from "./studio-core.js";
+import { narrativePayoffSeconds } from "./narrative-camera.js";
 
 export const experimentSchemaVersion = 1 as const;
 export const measurementWindows = { "24h": 24, "72h": 72, "7d": 168 } as const;
@@ -41,7 +42,7 @@ export type ExperimentManifest = {
   render: { validated: boolean; profile: string | null; duration_seconds: number | null; narration_duration_seconds: number | null;
     resolution: string | null; fps: number | null; metadata_sha256: string };
   story: { script_sha256: string | null; hook_text: string | null; hook_origin: "stored" | "first-sentence" | "unavailable";
-    first_frame: any; reveal_seconds: number | null; reveal_origin: "stored" | "unavailable"; evidence_version: string | null };
+    first_frame: any; reveal_seconds: number | null; reveal_origin: "stored" | "narrative-payoff-alignment" | "unavailable"; evidence_version: string | null };
   voice: { take_id: string | null; reference_sha256: string | null; master_sha256: string | null; controls: any; manifest_sha256: string | null };
   camera: { plan_sha256: string | null; beat_count: number; beats: { start: number; end: number; region: string | null }[] };
   captions: { burned: boolean | null; settings: any; alignment: string | null };
@@ -56,10 +57,20 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
   createdAt?: string; voiceManifest?: any } = {}): ExperimentManifest {
   if (!project || typeof project.id !== "string" || !/^[a-f0-9]{32}$/.test(project.id)) throw inputError("A valid project is required for an experiment manifest.");
   const script = text(project.package?.script, 50000), beats = Array.isArray(project.package?.visual_beats) ? project.package.visual_beats : [];
-  const storedHook = text(project.story?.selected_hook?.text ?? project.story?.hook?.text ?? project.story_brief?.hook_text ?? project.package?.hook);
+  // The narrative flow keeps its three hooks in story.brief.hooks and records on
+  // the package which hook and brief the script was drafted from. The script must
+  // still begin with that hook; otherwise only its first sentence is known.
+  const drafted = project.package?.story, hooks = project.story?.brief?.hooks;
+  const briefHook = Array.isArray(hooks) && typeof drafted?.hook_id === "string" && drafted.hook_id === project.story?.selected_hook_id
+    && (drafted.brief_id == null || drafted.brief_id === project.story?.brief_id) ? hooks.find((item: any) => item?.id === drafted.hook_id)?.text : undefined;
+  const storedHook = text(briefHook ?? project.story?.selected_hook?.text ?? project.story?.hook?.text ?? project.story_brief?.hook_text ?? project.package?.hook);
   const hook = storedHook && script?.startsWith(storedHook) ? storedHook : script?.match(/^[\s\S]*?[.!?](?:["”’']|$|\s)/)?.[0]?.trim() ?? script?.slice(0, 240) ?? null;
   const hookOrigin = !hook ? "unavailable" : hook === storedHook ? "stored" : "first-sentence";
-  const reveal = number(project.story?.reveal_seconds ?? project.story_brief?.reveal_seconds ?? project.package?.reveal_seconds);
+  const explicitReveal = number(project.story?.reveal_seconds ?? project.story_brief?.reveal_seconds ?? project.package?.reveal_seconds);
+  // Otherwise the reveal is where the payoff passage really starts in the aligned
+  // voice. Estimated timing or beats from an earlier script leave it unknown.
+  const alignedReveal = explicitReveal == null ? narrativePayoffSeconds(drafted?.narrative_beats, project.captions?.words) : null;
+  const reveal = explicitReveal ?? alignedReveal;
   const first = beats[0] ? Object.fromEntries(["region_id", "x", "y", "zoom", "hook_region_id", "hook_x", "hook_y", "hook_zoom", "edit_instruction", "transition"]
     .map(key => [key, beats[0][key] ?? null])) : null;
   const controls = options.voiceManifest?.request ?? project.voice_controls ?? null;
@@ -72,8 +83,18 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
   const rendered = project.render ?? {};
   const burned = bool(rendered.captions_burned), musicUsed = bool(rendered.music_used);
   const captionSettings = burned === false ? null : snapshot(project.caption_settings ?? null);
-  const mix = { music_used: musicUsed, music_sha256: musicUsed === false ? null : assets.music,
-    settings: snapshot(project.mix_settings ?? project.sound_policy ?? null) };
+  // Record the sound that was actually mixed into this export. Listening
+  // attestations are not audio, and a music level is irrelevant without music.
+  const report = rendered.sound_mix_report;
+  const mixSettings = report && typeof report === "object" && !Array.isArray(report) ? {
+    voice_policy: text(report.policy?.voice_policy, 40), target_lufs: number(report.policy?.target_lufs),
+    music_gain: musicUsed === false ? null : number(report.policy?.music_gain),
+    music_during_ending: musicUsed === false ? null : bool(report.policy?.music_during_ending),
+    applied_voice_gain_db: number(report.voice?.applied_gain_db),
+    accents: (Array.isArray(report.accents) ? report.accents : []).slice(0, 8).map((accent: any) => ({ asset_id: text(accent?.asset_id, 80),
+      start_seconds: number(accent?.start_seconds), duration_seconds: number(accent?.duration_seconds), gain_db: number(accent?.gain_db), kind: text(accent?.kind, 40) })),
+  } : snapshot(project.mix_settings ?? project.sound_policy ?? null);
+  const mix = { music_used: musicUsed, music_sha256: musicUsed === false ? null : assets.music, settings: mixSettings };
   const ending = { enabled: number(rendered.outro_seconds) != null ? rendered.outro_seconds > 0 : bool(project.outro_settings?.enabled),
     duration_seconds: number(rendered.outro_seconds ?? project.outro_settings?.duration_seconds), settings: snapshot(project.outro_settings ?? null) };
   const duration = number(rendered.duration_seconds);
@@ -84,7 +105,8 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
       narration_duration_seconds: number(rendered.narration_duration_seconds ?? project.audio_duration), resolution: text(rendered.resolution, 40), fps: number(rendered.fps),
       metadata_sha256: experimentHash(Object.fromEntries(["duration_seconds", "narration_duration_seconds", "outro_seconds", "resolution", "fps", "profile", "validated", "captions_burned", "music_used", "camera_engine"].map(key => [key, rendered[key] ?? null]))) },
     story: { script_sha256: script ? experimentHash(script) : null, hook_text: hook, hook_origin: hookOrigin,
-      first_frame: first, reveal_seconds: reveal, reveal_origin: reveal == null ? "unavailable" : "stored", evidence_version: text(project.evidence_pack?.version ?? project.story?.evidence_version, 80) },
+      first_frame: first, reveal_seconds: reveal, reveal_origin: reveal == null ? "unavailable" : explicitReveal != null ? "stored" : "narrative-payoff-alignment",
+      evidence_version: text(project.evidence_pack?.version ?? project.story?.evidence_version, 80) },
     voice: { take_id: text(project.voice_take_id, 80), reference_sha256: sha(project.voice_manifest?.reference_sha256 ?? options.voiceManifest?.voice?.reference_sha256),
       master_sha256: assets.audio, controls: voiceControls, manifest_sha256: options.voiceManifest ? experimentHash(options.voiceManifest) : null },
     camera: { plan_sha256: beats.length ? experimentHash(beats) : null, beat_count: beats.length,
@@ -101,7 +123,8 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
       render_format: experimentHash({ profile: rendered.profile ?? null, resolution: rendered.resolution ?? null, fps: rendered.fps ?? null }) },
     notes: ["A saved export describes production choices; it does not predict retention or establish causation.",
       ...(!assets.video ? ["The actual video file hash is unknown until this export is captured from disk."] : []),
-      ...(reveal == null ? ["No explicit reveal timestamp was recorded; no reveal time was inferred."] : []),
+      ...(reveal == null ? ["No explicit reveal timestamp was recorded; no reveal time was inferred."]
+        : explicitReveal == null ? ["The reveal time is the first aligned word of the narrative payoff passage in this voice master."] : []),
       ...(!voiceControls ? ["Voice performance controls were not recorded; comparisons cannot assume an unchanged delivery."] : ["Matching voice controls or seeds do not guarantee identical neural delivery."])],
   };
   const identity = { ...result, created_at: undefined, project_revision: undefined };

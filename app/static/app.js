@@ -2226,7 +2226,7 @@ function renderPackage(project) {
           <label class="wide">Hashtags (comma-separated)<input id="meta-hashtags" value="${escapeHtml((pkg.metadata?.hashtags || []).map((tag) => `#${tag.replace(/^#+/, '')}`).join(', '))}" /><span class="hint">Aim for 4–6 tags tied to the artist, artwork and subject.</span></label>
         </div>
         <details class="publishing-preview"><summary>Preview publishing copy</summary><strong id="publishing-preview-title"></strong><p id="publishing-preview-description"></p><p id="publishing-preview-tags"></p></details>
-        <div class="action-row"><button type="button" id="save-metadata">Save publishing copy</button><button type="button" id="copy-metadata">Copy for publishing</button><span class="hint" id="publishing-status" role="status">Saved separately from the script and camera plan.</span></div>
+        <div class="action-row"><button type="button" id="save-metadata">Save publishing copy</button><button type="button" id="copy-metadata">Copy for publishing</button><span class="hint" id="publishing-status" role="status">${pkg.story?.publishing?.status === 'provisional' ? 'Provisional copy: the publishing request failed. Press Suggest new publishing copy before publishing.' : 'Saved separately from the script and camera plan.'}</span></div>
       </section>
 
       <div class="focal-studio">
@@ -2505,7 +2505,7 @@ function renderPackage(project) {
     const updatePacing = () => {
       const text = scriptEditor.value.trim();
       const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
-      const estSecNum = (words / 2.2);
+      const estSecNum = (words / 2.5);
       const estSec = estSecNum.toFixed(1);
 
       const audioEl = $('#audio-preview');
@@ -2674,6 +2674,7 @@ function renderOutput(project) {
         <p><strong>${escapeHtml(sourceLabel)}</strong></p>
         <p><strong>${Number(report.shots || 0)} shots</strong> · ${Number(report.cuts || 0)} intentional cuts · ${Number(report.distinct_regions || 0)} visual regions · structural checks ${Number(report.quality_score || 0)}/100</p>
         ${(report.warnings || []).map((warning) => `<p class="quality-warning">${escapeHtml(warning)}</p>`).join('')}
+        ${(report.automatic_repairs || []).length ? `<p class="hint">Automatic repairs: ${escapeHtml(report.automatic_repairs.join('. '))}.</p>` : ''}
         <p class="hint">Median shot ${Number(report.median_shot_seconds || 0).toFixed(1)}s · range ${Number(report.min_shot_seconds || 0).toFixed(1)}–${Number(report.max_shot_seconds || 0).toFixed(1)}s · ${report.quality_passed ? 'timeline and framing checks passed' : 'review recommended'}. Camera motion is checked on the rendered video.</p>
       </div>
     `;
@@ -2819,12 +2820,11 @@ $('#package-button').addEventListener('click', async () => {
   try {
     setProject(await withBusy(button, 'Writing and verifying the story…', async () => {
       const project = state.project, body = JSON.stringify({ text_model: $('#text-model').value, ai_provider: $('#ai-provider-select')?.value || 'auto' });
-      const options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
+      const request = () => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       if (project.requested_seconds >= 30 && project.requested_seconds <= 90 && project.analysis?.result?.regions?.length) {
-        if (!project.story) await api(`/api/projects/${project.id}/story/brief`, options);
-        return api(`/api/projects/${project.id}/story/script`, options);
+        return window.StoryDirector.draft({ project, api, request });
       }
-      return api(`/api/projects/${project.id}/package`, options);
+      return api(`/api/projects/${project.id}/package`, request());
     }));
     notify('Draft generated. Review every statement and approve the final script.', 'success');
   } catch (_) {}
@@ -3091,8 +3091,8 @@ function initDurationControls() {
   const updateHint = () => {
     if (!secInput || !hint) return;
     const val = Math.max(5, Math.min(600, parseInt(secInput.value, 10) || 60));
-    const targetWords = Math.round(val * 2.2);
-    hint.textContent = `🎯 Target narration speed: ~${targetWords} words for ${val}s video (~2.2 words/sec).`;
+    const targetWords = Math.round(val * 2.5);
+    hint.textContent = `🎯 Target narration speed: ~${targetWords} words for ${val}s video (~2.5 words/sec, measured on real voice-overs).`;
   };
 
   if (secInput) {

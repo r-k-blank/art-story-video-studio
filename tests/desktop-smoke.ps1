@@ -6,6 +6,10 @@ $testDirectory = Join-Path $projectRoot (".engine-test\native-" + [Guid]::NewGui
 New-Item -ItemType Directory -Path $testDirectory | Out-Null
 $env:ART_VIDEO_DATA_DIR = $testDirectory
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $testDirectory "webview"
+# Keep the smoke test away from a real MyVoice installation: the desktop shell
+# would otherwise start its shared voice service, which outlives this test.
+$missingVoiceDirectory = Join-Path $testDirectory "MyVoice-not-installed"
+$env:ART_VIDEO_MYVOICE_DIR = $missingVoiceDirectory
 $env:OLLAMA_URL = "http://127.0.0.1:1"
 $env:GEMINI_API_KEY = ""
 $env:GROQ_API_KEY = ""
@@ -30,7 +34,7 @@ try {
   if ($studioPage.Content -notmatch 'name="studio-token" content="([a-f0-9]+)"') { throw "The desktop session token is missing." }
   $studioHeaders = @{ 'X-Studio-Token' = $Matches[1] }
   $voiceSettings = Invoke-RestMethod -Uri "$backendUrl/api/settings" -WebSession $studioSession -TimeoutSec 10
-  $missingVoiceDirectory = Join-Path $testDirectory "MyVoice-not-installed"
+  if ($voiceSettings.myvoice_directory -ne $missingVoiceDirectory) { throw "The desktop backend did not use the isolated MyVoice folder." }
   $voiceSettingsBody = @{ myvoice_directory = $missingVoiceDirectory; myvoice_voice_id = $voiceSettings.myvoice_voice_id } | ConvertTo-Json
   $null = Invoke-RestMethod -Method Put -Uri "$backendUrl/api/settings" -WebSession $studioSession -Headers $studioHeaders -ContentType 'application/json' -Body $voiceSettingsBody -TimeoutSec 10
   $voiceCheck = Invoke-RestMethod -Method Post -Uri "$backendUrl/api/voice/providers/myvoice/preflight" -WebSession $studioSession -Headers $studioHeaders -ContentType 'application/json' -Body '{"check_engines":false}' -TimeoutSec 15
@@ -64,7 +68,8 @@ public static class StudioSmokeWindows {
       if ($windowProcess -eq $script:studioSmokePid) {
         $title = New-Object System.Text.StringBuilder 256
         $null = [StudioSmokeWindows]::GetWindowText($window, $title, 256)
-        if ($title.ToString() -eq "Art Story Video Studio") {
+        # Versioned products title their window "Art Story Video Studio 1.2", etc.
+        if ($title.ToString() -like "Art Story Video Studio*") {
           $null = [StudioSmokeWindows]::PostMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
           $script:studioSmokeClosed = $true
         }

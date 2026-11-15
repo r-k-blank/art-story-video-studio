@@ -4,7 +4,7 @@
 
 În **AI, local voice and music settings → Local voice — MyVoice**, configurează folderul MyVoice și ID-ul mostrei salvate. Valorile inițiale indică instalarea `D:/MyVoice` și vocea Joseff deja existentă. Salvează setările și apasă **Check MyVoice installation**. Verificarea citește mostra și calculează amprenta ei SHA-256, verifică fișierele motoarelor și importurile pe CPU; nu generează voce, nu descarcă modele și nu testează sinteza GPU.
 
-Deschide MyVoice separat și apasă **Check running MyVoice** pentru a verifica serviciul, vocea salvată și interpretările disponibile. Studio verifică identitatea instanței și nu pornește sau închide serviciul MyVoice. Nici acest buton nu generează audio. O instanță deja pornită trebuie redeschisă după încheierea lucrărilor active pentru a încărca sursa MyVoice actualizată.
+Apasă **Check running MyVoice** pentru a verifica serviciul, vocea salvată și interpretările disponibile; nici acest buton nu generează audio. Aplicația desktop instalată încearcă la pornire să asigure serviciul MyVoice partajat, prin ajutorul `myvoice.managed_service` al instalării configurate, ca proces separat de backendul Studio. La închidere Studio își eliberează doar propria înregistrare de client: nu oprește serviciul și nu anulează lucrările altui client (demonstrația completă în aplicația desktop, cu o lucrare activă, rămâne deschisă în tichetul F1-06). În modul de dezvoltare (`npm run dev`) MyVoice se deschide separat. O instanță deja pornită trebuie redeschisă după încheierea lucrărilor active pentru a încărca sursa MyVoice actualizată.
 
 Pentru verificarea din terminal: `npm run voice:check`; pentru inventarul rapid fără procese Python: `npm run voice:check -- --files-only`. Sunt disponibile `--root` și `--voice`, precum și variabilele `ART_VIDEO_MYVOICE_DIR` și `ART_VIDEO_MYVOICE_VOICE_ID`. Un `MYVOICE_DATA` configurat este respectat și apare în raport. JSON-ul arată separat problemele fiecărui motor și versiunile verificate.
 
@@ -12,9 +12,17 @@ MyVoice are acum un contract local de identificare și o blocare pe directorul s
 
 API-ul Studio poate pregăti un plan pentru scenariul salvat și aprobat, trimite o operație vocală persistentă și consulta starea ei. Repetarea aceleiași operații refolosește cererea salvată și același job, inclusiv după restart. Oprirea așteptării în Studio nu anulează sinteza acceptată de MyVoice. Sunt descrise în [contractul adaptorului vocal](docs/planning/CONTRACT_ADAPTOR_VOCAL.md) și [contractul joburilor](docs/planning/CONTRACT_JOBURI_MYVOICE.md).
 
-WAV-ul generat nu este încă adoptat automat în proiect: rezervarea GPU, salvarea sigură a fișierului audio, audiția și panoul complet de generare urmează în F1-04, F4-01 și F6-02. Vocea încărcată și rezultatele aprobate sunt păstrate.
+În **Voice-over, captions, and final render → Saved MyVoice voice** pregătești planul de interpretare, generezi vocea pentru scenariul aprobat și urmărești progresul; înaintea sintezei se verifică memoria GPU liberă. WAV-ul terminat este salvat ca take imuabil, verificat prin decodare completă, și devine vocea proiectului numai după ce îl asculți și apeși **Use this take**; adoptarea nu este niciodată automată. Vocea anterioară, subtitrările și exportul rămân pe disc, iar o voce încărcată manual rămâne disponibilă.
 
-**Versiunea desktop 1.1.0:** installerul nou se construiește separat, sub numele „Art Story Video Studio 1.1”, astfel încât instalarea 1.0 existentă să rămână pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent.
+**Interpretarea implicită este cea nativă MyVoice:** presetul calm IndexTTS, ritm 1,00× și pauză de 200 ms între pasaje, fără accente emoționale adăugate. Accentele („Restrained accents”, „Clear accents”) se aleg explicit în **Voice style & listening comparison** și urmează pasajele poveștii; aceeași regulă se aplică și rulărilor automate AutoDraft, care păstrează interpretarea calmă. Dacă ai rescris manual scenariul, interpretarea calmă rămâne disponibilă; accentele cer o poveste regenerată pentru textul curent.
+
+**Versiunea desktop 1.2.4:** pentru produsul „Art Story Video Studio 1.2”, conține:
+- corecțiile auditului din 14 noiembrie 2026;
+- prompturile de conținut din 15 noiembrie 2026 (hook-uri, scenariu, titlu, descriere, hashtaguri și cameră);
+- reparația verificării editoriale: termenii din surse nu mai sunt definiți din cunoștințe generale, iar un draft respins este rescris automat o dată înainte de eroare;
+- camera condusă de narațiune: subiectul numit apare în cadru, regizorul AI cunoaște limita reală de zoom și partea vizibilă a tabloului, fără tăieturi între încadrări identice și fără dus-întors pe același subiect.
+
+Installerul actualizează o instalare 1.2.0–1.2.3 existentă, iar instalările 1.0 și 1.1 rămân separate pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent. Installerele anterioare rămân disponibile în `build/downloads`.
 
 ## Acoperirea audio și verificarea camerei
 
@@ -26,7 +34,30 @@ Dacă accelerarea GPU a alinierii vocale nu este disponibilă, aplicația poate 
 
 ## Titlu, descriere și hashtaguri
 
-Pachetul nou include un titlu recomandat și două alternative cu unghiuri diferite: poveste, detaliu vizual și identificarea tabloului. Instrucțiunile din `publishing-copy.ts` cer un cârlig concret, promisiuni susținute de narațiune, o descriere de 45–90 de cuvinte și 4–6 hashtaguri relevante. Verificările automate controlează structura, lungimea și duplicatele; alegerea editorială rămâne la tine.
+Pachetul include un titlu recomandat și două alternative cu unghiuri diferite: povestea, detaliul vizual și o variantă ușor de căutat, care numește opera sau artistul. Instrucțiunile din `publishing-copy.ts` cer:
+- ideea principală în primele 40 de caractere ale titlului, adică partea pe care o arată telefonul;
+- o descriere de 45–90 de cuvinte, al cărei prim rând (sub 125 de caractere) funcționează ca al doilea hook;
+- 3–5 hashtaguri: artistul, opera sau subiectul, o temă susținută de surse și cel mult două etichete generale.
+
+Verificările automate resping descrierile care încep cu „Discover” sau „Explore”, linkurile și hashtagurile din descriere, clickbait-ul, lipsa etichetei artistului și titlurile care nu numesc nici opera, nici artistul. Alegerea editorială rămâne la tine.
+
+În fluxul de poveste (30–90 s), textul de publicare se scrie automat, într-o cerere separată, după ce scenariul trece verificarea. Dacă cererea eșuează, scenariul se păstrează, iar textul provizoriu e marcat ca atare.
+
+## Hook-uri, scenariu și durată
+
+**Prepare three hooks** caută întâi unghiul cel mai puternic al tabloului, apoi scrie trei hook-uri din familii diferite: context istoric, detaliu, relație, contrast sau provocare pentru privitor. Fiecare hook vine cu primul cadru și cu scoruri de la 1 la 5 pentru specificitate, curiozitate, dovezi și răspuns. Prima propoziție trebuie să funcționeze singură în circa trei secunde; formulele generice („Did you know”, „In this video”) și clickbait-ul sunt trimise înapoi la corectare.
+
+**De unde vin faptele:** din afirmațiile verificate sau din citate exacte ale extraselor de surse (Wikipedia, muzeu, sursele tale). Citatele sunt comparate local cuvânt cu cuvânt și apar la „Claims to verify” înainte de aprobare. Un termen din surse (de exemplu „narodnik”) se explică numai cu ce spun sursele, nu din cunoștințe generale.
+
+**Verificarea editorială:** o cerere separată compară scenariul nou cu dovezile. Dacă găsește afirmații nesusținute, scenariul este rescris automat o singură dată, primind acele observații, iar varianta nouă este verificată din nou. Eroarea apare numai dacă și varianta rescrisă este respinsă; scenariul salvat rămâne neschimbat. Revizuirea adaugă două cereri AI, care pot fi taxate de furnizorul cloud.
+
+**Context trimis AI-ului:**
+- notițele editoriale ale proiectului;
+- titlurile și deschiderile ultimelor proiecte, ca să nu se repete aceeași formulă.
+
+Un îndemn de final, de exemplu „Follow for more art minds.”, apare numai dacă îl ceri în notițe.
+
+**Durata:** scenariul țintește 2,5 cuvinte pe secundă, ritmul median măsurat pe vocile reale din proiecte, ca vocea să umple durata cerută. Textul e scris pentru voce și subtitrări: propoziții scurte, fără paranteze, simboluri sau abrevieri. Termenii interni (hook, reward, payoff) nu au voie să ajungă în narațiune.
 
 În **Title, description & hashtags**, apasă **Suggest new publishing copy** pentru a rescrie doar această parte folosind scenariul din editor. Poți alege un titlu, modifica textul și verifica **Preview publishing copy**. Sugestiile rămân provizorii până apeși **Save publishing copy**. Salvarea separată păstrează scenariul, aprobarea, camera, efectele, subtitrările și exportul existent. Editările nesalvate ale scenariului nu sunt aprobate de acest buton. **Copy for publishing** copiază titlul, descrierea și hashtagurile într-un singur text.
 
@@ -46,11 +77,17 @@ Pentru un proiect existent, instalează versiunea nouă, apasă **Regenerate cam
 
 După alinierea vocii, deschide **Camera timing and coordinates**. Alege **Camera pacing** și apasă **Regenerate camera plan**. Pentru aproximativ 53 de secunde, modul **Detailed** țintește circa 18 secvențe motivate (1,8–4,4 secunde în mod normal); **Balanced** țintește circa 14, iar **Calm**, circa 11. Numărul final depinde de narațiune și de detaliile verificate în tablou. O propoziție poate avea mai multe secvențe, separate la cuvintele care introduc un nou subiect.
 
+După alinierea vocii, camera poveștii deschide fiecare pasaj pe regiunea lui și o ține pe ecran cât timp e rostit. Pasajele lungi sunt împărțite la sfârșit de propoziție după ritmul ales, alternând apropierea și deschiderea pe același subiect; dacă o propoziție ulterioară din pasaj numește clar alt subiect verificat care nu este în cadru, camera călătorește spre el. Răspunsul final se deschide spre tabloul întreg. Regizorul AI primește aceleași pasaje cu timpii reali; i se cere să deschidă pe subiectul primei propoziții, să varieze clar cadrele și să încheie pe un cadru care se poate relua în buclă.
+
 Regenerarea camerei folosește cuvintele și subtitrările deja aliniate. Scenariul, subtitrările și efectele vizuale sunt păstrate. **Restore previous camera plan** revine la planul anterior; același buton poate comuta înapoi la varianta regenerată. Exportul anterior rămâne pe disc, dar trebuie randat din nou pentru noul plan. Editarea scenariului sau înlocuirea cercetării invalidează copia anterioară a camerei.
 
 Directorul primește regiunile semantice, imaginea, timpii reali ai cuvintelor și bugetul de secvențe. Distinge între încadrarea întregului personaj și un detaliu în jurul ancorei sale verificate; păstrează contextul pentru acțiuni și relații. Calculul încadrărilor folosește proporțiile reale ale imaginii și ale exportului, iar zoomul automat ține cont de rezoluția sursei. Subiectele înrudite pot fi legate prin deplasări chiar dacă sunt îndepărtate; raportul semnalează călătoriile prea grăbite, fără să le înlocuiască automat cu tăieturi.
 
-Raportul afișează verificări structurale pentru durate, încadrări aproape identice, proporția revenirilor la ansamblu și mișcări prea lungi între subiecte. Scorul nu reprezintă o evaluare artistică. Dacă o variantă AI are avertismente, aplicația cere cel mult o revizuire suplimentară și păstrează varianta cu scor structural mai bun. Furnizorul cloud poate taxa aceste cereri. În modul local, planul se construiește fără apeluri cloud. Verifică rezultatul în previzualizare înainte de export.
+**Ce vede regizorul AI despre export:** zoomul maxim pe care îl susține rezoluția imaginii (peste el, exportul ar mări sursa de mai mult de 2,2 ori) și procentul din tablou vizibil la zoom 1 în formatul ales; în 9:16, pe un tablou aproape pătrat, „ansamblul” arată doar centrul, cam 55% din lățime. Regiunile din afara acestui centru sunt marcate, iar zoomurile regiunilor sunt plafonate la limita reală, ca să nu fie planificate prim-planuri care ar arăta la fel ca planul mediu.
+
+**Subiectul numit trebuie să fie în cadru.** Dacă vorbele unui cadru numesc clar o regiune verificată (cel puțin două cuvinte-cheie ale ei sau un substantiv din etichetă pe care nu-l mai are nicio altă regiune) care nu este vizibilă în încadrarea finală, cadrul devine o deplasare continuă de la încadrarea planificată spre acel subiect. Primul cadru și detaliile din interiorul subiectului numit (bărbatul, când textul spune „bărbatul și femeia”) nu sunt mutate; un cuvânt descriptiv singur („mic”, „deschis”) nu mută niciodată camera. Reparațiile apar în raportul camerei. Aceeași regulă se aplică pasajelor lungi din camera poveștii.
+
+Raportul afișează verificări structurale pentru durate, încadrări aproape identice, dus-întorsul între două încadrări ale aceluiași subiect (de exemplu un detaliu și încadrarea care îl conține, A-B-A-B), proporția revenirilor la ansamblu și mișcări prea lungi între subiecte. Alternarea între două subiecte separate pe care narațiunea le numește pe rând (contracâmp) este permisă. O tăietură între două încadrări aproape identice este continuată ca mișcare, iar perechea rămâne semnalată; două bucăți identice ale unui cadru lung, pe care randarea le unește într-o singură mișcare, nu mai sunt numărate ca duplicat. Scorul nu reprezintă o evaluare artistică. Dacă o variantă AI are avertismente, aplicația cere cel mult o revizuire suplimentară și păstrează varianta cu scor structural mai bun. Furnizorul cloud poate taxa aceste cereri. În modul local, planul se construiește fără apeluri cloud. Verifică rezultatul în previzualizare înainte de export.
 
 Analiza vizuală nouă poate identifica până la 18 regiuni semantice utile, inclusiv detalii în interiorul personajelor. Pentru proiectele vechi, regenerarea camerei reutilizează regiunile existente. Refacerea analizei poate adăuga detalii, dar invalidează scenariul și rezultatele dependente, ca orice analiză nouă.
 
@@ -82,7 +119,7 @@ Interfața Tauri, proiectele, analiza geometrică, sincronizarea vocii și randa
 
 Installerul nativ este produs în:
 
-`build/downloads/Art Story Video Studio 1.1_1.1.0_x64-setup.exe`
+`build/downloads/Art Story Video Studio 1.2_1.2.4_x64-setup.exe`
 
 După instalare, aplicația pornește într-o fereastră proprie, lansează backend-ul local și îl oprește automat la ieșire. `run-desktop.cmd` rămâne disponibil doar ca launcher de dezvoltare/fallback.
 
@@ -166,8 +203,8 @@ După build, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/desk
 
 API-ul local cere sesiunea creată prin pagina principală și respinge originile și gazdele externe. Un client de dezvoltare trebuie să citească tokenul `studio-token` din pagina principală și să-l trimită în antetul `X-Studio-Token`. Actualizările pot trimite revizia proiectului în `If-Match`; o revizie veche primește HTTP 412.
 
-## Diagnosticarea gener?rii AI
+## Diagnosticarea generării AI
 
-?Model installed? ?i ?key saved? descriu configura?ia local?; nu confirm? un apel AI reu?it. La generarea scenariului, Ollama ?i Gemini primesc schema JSON explicit?, iar Groq prime?te schema ?n instruc?iuni. R?spunsurile cu structur? invalid? sunt re?ncercate o singur? dat? cu explica?ia c?mpurilor respinse. E?ecul final afi?eaz? separat motivele furnizorilor, f?r? cheile API ?i f?r? a ?nlocui scenariul anterior.
+„Model installed” și „key saved” descriu configurația locală; nu confirmă un apel AI reușit. La generarea scenariului, Ollama și Gemini primesc schema JSON explicită, iar Groq primește schema în instrucțiuni. Răspunsurile cu structură invalidă sunt reîncercate o singură dată cu explicația câmpurilor respinse. Eșecul final afișează separat motivele furnizorilor, fără cheile API și fără a înlocui scenariul anterior.
 
-Referin?e pentru formatul structurat: [Ollama](https://docs.ollama.com/capabilities/structured-outputs), [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).
+Referințe pentru formatul structurat: [Ollama](https://docs.ollama.com/capabilities/structured-outputs), [Gemini](https://ai.google.dev/gemini-api/docs/structured-output).

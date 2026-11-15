@@ -104,7 +104,10 @@ export function buildEvidencePack(project: any, image: EvidenceImageContext = {}
       && idPattern.test(reference.source_id) && versionPattern.test(reference.source_version) && text(reference.excerpt, evidenceLimits.excerptCharacters)))
     .map((claim: StoredEvidenceClaim) => assess(claim, base));
   if (claims.length !== saved.length) warnings.push("Some saved claims have invalid metadata and need to be restored before use.");
-  const visualText = [...(Array.isArray(analysis.visible_subjects) ? analysis.visible_subjects : []), analysis.composition, analysis.palette_and_light,
+  // Notable details come right after the subjects: they are the strongest story
+  // material. Analyses made before this field existed keep their exact pack.
+  const visualText = [...(Array.isArray(analysis.visible_subjects) ? analysis.visible_subjects : []),
+    ...(Array.isArray(analysis.notable_details) ? analysis.notable_details : []), analysis.composition, analysis.palette_and_light,
     ...(Array.isArray(analysis.style_observations) ? analysis.style_observations : [])].filter(value => text(value, evidenceLimits.claimCharacters));
   const observations: EvidenceClaim[] = [...new Set<string>(visualText)].slice(0, evidenceLimits.observations).map(value => assess({
     claim_id: `visual-${stableEvidenceHash([analysis_version, value]).slice(0, 24)}`, kind: "observation", text: value,

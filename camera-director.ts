@@ -76,12 +76,55 @@ export function directorIssues(value: any, duration: number, regionIds: string[]
   return issues.slice(0, 8);
 }
 
-export function directorInstructions(duration: number, pacing: any, shotLimit?: number): string {
+/** The story's passages with the region each needs on screen while it is spoken. */
+export function storyBeatInstructions(beats: { role: string; start: number; end: number; region_id: string }[]): string {
+  if (!Array.isArray(beats) || !beats.length) return "";
+  return `STORY PASSAGES (from the approved story; times follow the real voice): ${JSON.stringify(beats)}
+Keep each passage's region visible while it is spoken, alone or framed together with its neighbours. The first shot opens on the hook passage's region at 0.0 s. Give the payoff passage a held framing that includes its region. You may add shots inside a long passage for rhythm, but do not leave its subject before it ends.`;
+}
+
+type ImageSize = { width?: unknown; height?: unknown } | null | undefined;
+export type FullViewShare = { width: number; height: number };
+/** Share of the painting's width and height inside the full view (zoom 1) of the output format. */
+export function fullViewShare(image: ImageSize, format: string): FullViewShare | null {
+  const width = Number(image?.width), height = Number(image?.height);
+  if (!(width > 0) || !(height > 0)) return null;
+  const sourceAspect = width / height, targetAspect = format === "horizontal" ? 16 / 9 : 9 / 16;
+  return { width: Math.min(1, targetAspect / sourceAspect), height: Math.min(1, sourceAspect / targetAspect) };
+}
+/** Zoom beyond which the output upscales the source more than 2.2x. Mirrors
+ * resolution_zoom_limit in camera_framing.py; keep both in step. */
+export function resolutionZoomLimit(image: ImageSize, format: string): number | null {
+  const share = fullViewShare(image, format);
+  if (!share) return null;
+  const [outputWidth, outputHeight] = format === "horizontal" ? [1920, 1080] : [1080, 1920];
+  return Math.max(1.25, Math.min(4.2, share.width * Number(image!.width) / outputWidth * 2.2, share.height * Number(image!.height) / outputHeight * 2.2));
+}
+/** Share of a region's box that the centred full view shows; 1 when the region has no box to judge. */
+export function regionFullViewShare(region: any, share: FullViewShare | null | undefined): number {
+  const width = Number(region?.width), height = Number(region?.height);
+  if (!share || !(width > 0) || !(height > 0)) return 1;
+  const x = Number(region.x) || 0, y = Number(region.y) || 0;
+  const visibleWidth = Math.min(x + width, (1 + share.width) / 2) - Math.max(x, (1 - share.width) / 2);
+  const visibleHeight = Math.min(y + height, (1 + share.height) / 2) - Math.max(y, (1 - share.height) / 2);
+  return Math.min(1, Math.round(Math.max(0, visibleWidth) * Math.max(0, visibleHeight) / (width * height) * 1e6) / 1e6);
+}
+
+export type DirectorContext = { format?: string; zoomLimit?: number | null; fullViewShare?: FullViewShare | null };
+export function directorInstructions(duration: number, pacing: any, shotLimit?: number, context: DirectorContext = {}): string {
   const b = cameraBudget(duration, pacing);
   const maximum = Math.min(b.maximum, shotLimit ?? b.maximum);
+  const share = context.fullViewShare;
+  // The model sees the whole painting; the output does not. Without these two
+  // numbers it plans reveals of the full canvas and close-ups that cannot exist.
+  const formatLine = share ? `\nFORMAT: ${context.format === "horizontal" ? "horizontal" : "vertical"} output at zoom 1 shows ${Math.round(share.width * 100)}% of the painting's width and ${Math.round(share.height * 100)}% of its height, so region-overview is the centre of the canvas, not all of it; regions with full_view=false lie outside it and outside wide shots.` : "";
+  const zoomLine = context.zoomLimit ? `${share ? " " : "\n"}This image supports zoom up to ${context.zoomLimit.toFixed(2)}; a detail whose safe_zoom equals that limit cannot be isolated further, so frame it inside its subject instead of planning a separate close-up that looks the same.` : "";
   return `Guide the viewer through the painting as one visual story. Follow the meaning of the narration, not a list of objects or subtitle blocks.
 Build connected passages, punctuated by meaningful cuts. Example (adapt, do not copy): push toward a woman and her flowers -> follow her gaze to the boat with a pan -> cut when the story turns to another conversation -> gentle drift, then pull back. Use slow_push or micro_push for emphasis, continuous_reframe to shift attention, guided_pan between related objects, action_track along a gesture, ambient_drift for a quiet moment, and slow_pullback to reveal context. Reserve hook_reveal for the opening and macro views for verified small details.
-Movement and transition are separate choices. Prefer continuous transitions within the same idea. Use hard_cut for a genuine change of idea, decisive contrast or instant reveal; distance alone does not require a cut. For a continuous A-to-B move, from_region_id is the previous visible region and region_id is the destination. Begin travelling before the new detail is named; arrive while its words are spoken and leave time to see it.
-Alternate context and detail when it clarifies the story. Preserve both participants in an action or relationship. Use only supplied regions and semantic anchors. Avoid repeated framings, unnecessary jumps, invented objects and mechanically cycling through every movement.
+Movement and transition are separate choices. Prefer continuous transitions within the same idea. Use hard_cut for a genuine change of idea, decisive contrast or instant reveal; distance alone does not require a cut, and never cut between two nearly identical framings. For a continuous A-to-B move, from_region_id is the previous visible region and region_id is the destination. Begin travelling before the new detail is named; arrive while its words are spoken and leave time to see it.
+COVERAGE: whatever the words name must be on screen while it is said; when a sentence names a new subject, travel to it or frame it with the current one. Keep both participants of an action or relationship. Use only supplied regions.${formatLine}${zoomLine}
+OPENING: at 0.0 s show the first sentence's subject, close or with hook_reveal, never an empty area.
+RHYTHM: consecutive shots differ clearly (another region or about 1.3x zoom); mix wide, medium and close. Never push in and out between the same two framings of one subject; on a return, show another part (face, hand, a neighbour) or shot size. Long journeys take at least 2 s; prefer a hard_cut to a rushed pan.
+ENDING: show the payoff's evidence, then settle (hold, slow_pullback to the whole painting, or the opening detail) so the video can loop.
 Aim near ${Math.min(b.targetCount, maximum)} purposeful shots for ${duration.toFixed(2)}s (${Math.min(b.minimum, maximum)}-${maximum} allowed, usually ${b.min}-${b.max}s each). Use real word timestamps or cue boundaries for changes, not one shot per caption. TIMELINE: first start_seconds=0; every end_seconds equals the next start_seconds; final end_seconds=${duration}. Hold framing through pauses and the audio tail, even after the final word; do not add tiny silence-only shots. Give each shot a short reason naming the spoken idea and why its movement connects to its neighbours.`;
 }

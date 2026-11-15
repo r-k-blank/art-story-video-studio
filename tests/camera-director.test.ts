@@ -21,7 +21,8 @@ test('repairable timing deviations do not discard a useful camera plan', () => {
 });
 test('prompt guides connected movement without forcing a cut for distance', () => {
   const prompt = directorInstructions(53.27, 'detailed');
-  assert.ok(prompt.split(/\s+/).length < 350);
+  // Coverage and variety rules were added; the prompt still stays compact.
+  assert.ok(prompt.split(/\s+/).length < 400, `prompt has ${prompt.split(/\s+/).length} words`);
   assert.match(prompt, /Movement and transition are separate/);
   assert.match(prompt, /follow her gaze to the boat/);
   assert.match(prompt, /cut when the story turns/);
@@ -115,4 +116,32 @@ test('meaningful overlaps, reversed shots and invalid numeric timings are preser
   }
   assert.match(directorIssues({ shots: [null] }, 18, regions, 'detailed').join(), /shot object/);
   assert.match(directorIssues({ shots: [{ start_seconds: 0, end_seconds: NaN, region_id: 'figure' }] }, 3, regions, 'detailed').join(), /full narration duration/);
+});
+
+test('the director learns the real zoom limit and how much of the canvas the format shows', async () => {
+  const { resolutionZoomLimit, fullViewShare, regionFullViewShare } = await import('../camera-director.js');
+  // A 1571x1523 painting in vertical output: the same numbers as camera_framing.py.
+  assert.equal(Math.round(resolutionZoomLimit({ width: 1571, height: 1523 }, 'vertical')! * 1000) / 1000, 1.745);
+  assert.equal(Math.round(resolutionZoomLimit({ width: 4000, height: 3000 }, 'vertical')! * 10000) / 10000, 3.4375);
+  assert.equal(resolutionZoomLimit({ width: 600, height: 900 }, 'horizontal'), 1.25);
+  assert.equal(resolutionZoomLimit({}, 'vertical'), null);
+  const share = fullViewShare({ width: 1571, height: 1523 }, 'vertical')!;
+  assert.equal(Math.round(share.width * 100), 55); assert.equal(share.height, 1);
+  assert.equal(regionFullViewShare({ x: .82, y: .44, width: .127, height: .123 }, share), 0, 'children at the right edge are outside the full view');
+  assert.equal(regionFullViewShare({ x: .48, y: .38, width: .11, height: .26 }, share), 1);
+  assert.equal(regionFullViewShare({ anchor_x: .9 }, share), 1, 'a region without a box is not judged');
+  const prompt = directorInstructions(48, 'detailed', undefined, { format: 'vertical', zoomLimit: 1.745, fullViewShare: share });
+  assert.match(prompt, /shows 55% of the painting's width/); assert.match(prompt, /zoom up to 1\.75/);
+  assert.match(prompt, /COVERAGE: whatever the words name must be on screen/); assert.match(prompt, /Never push in and out between the same two framings of one subject/);
+  assert.match(prompt, /never cut between two nearly identical framings/);
+  assert.doesNotMatch(directorInstructions(48, 'detailed'), /FORMAT:|zoom up to/);
+});
+
+test('the director prompt sets the opening, rhythm and ending, and story passages are passed only when known', async () => {
+  const { storyBeatInstructions } = await import('../camera-director.js');
+  const prompt = directorInstructions(53.27, 'detailed');
+  assert.match(prompt, /OPENING: at 0\.0 s/); assert.match(prompt, /RHYTHM: consecutive shots differ clearly/); assert.match(prompt, /can loop/);
+  assert.equal(storyBeatInstructions([]), '');
+  const passages = storyBeatInstructions([{ role: 'hook', start: 0, end: 3.2, region_id: 'doorway' }, { role: 'payoff', start: 40, end: 49.3, region_id: 'family' }]);
+  assert.match(passages, /"region_id":"doorway"/); assert.match(passages, /opens on the hook passage's region at 0\.0 s/); assert.match(passages, /payoff passage a held framing/);
 });

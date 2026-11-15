@@ -4,7 +4,7 @@ const number = { type: "number" };
 const strings = { type: "array", items: text };
 const object = (properties: Record<string, any>, required = Object.keys(properties)) => ({ type: "object", properties, required });
 export const visionLimits = {
-  subjects: 12, observations: 6, details: 6, focalRegions: 18, actionRegions: 4,
+  subjects: 12, notableDetails: 6, observations: 6, details: 6, focalRegions: 18, actionRegions: 4,
   keywords: 5, requiredElements: 6, labelCharacters: 100, itemCharacters: 180,
   summaryCharacters: 600, reasonCharacters: 180,
 } as const;
@@ -18,6 +18,8 @@ const region = {
 };
 export const visionSchema = object({
   visible_subjects: shortList(visionLimits.subjects),
+  // Story material: easily missed visible details that can carry a hook.
+  notable_details: shortList(visionLimits.notableDetails),
   composition: { type: "string", description: `At most ${visionLimits.summaryCharacters} characters.` },
   palette_and_light: { type: "string", description: `At most ${visionLimits.summaryCharacters} characters.` },
   style_observations: shortList(visionLimits.observations), details_to_verify: shortList(visionLimits.details),
@@ -42,6 +44,7 @@ export function visionAnalysisIssues(value: any): string[] {
   checkText("composition", value.composition, visionLimits.summaryCharacters);
   if (typeof value.composition === "string" && value.composition.trim().length < 20) issues.push("composition must describe the visible arrangement");
   if (value.palette_and_light !== undefined) checkText("palette_and_light", value.palette_and_light, visionLimits.summaryCharacters);
+  checkList("notable_details", value.notable_details, visionLimits.notableDetails);
   checkList("style_observations", value.style_observations, visionLimits.observations);
   checkList("details_to_verify", value.details_to_verify, visionLimits.details);
   let regionCount = 0;

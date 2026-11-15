@@ -244,6 +244,43 @@ class StudioTests(unittest.TestCase):
         status, rejected = self.call(route + '/render', {'render_profile': 'preview', 'purpose': 'draft-preview'}, 'POST')
         self.assertEqual(status, 400, rejected)
 
+    def test_proposal_acceptance_recovers_from_an_interrupted_earlier_attempt(self):
+        project, folder, route = self.project()
+        project['outro_settings'] = {'enabled': False}
+        (folder / 'project.json').write_text(json.dumps(project), encoding='utf8')
+        status, run = self.call(route + '/workflows', {'mode': 'approved-continuation'}, 'POST')
+        self.assertEqual(status, 202, run)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            status, saved = self.call(route + '/workflows/' + run['id'])
+            if saved['state'] not in ('queued', 'running'):
+                break
+            time.sleep(.1)
+        self.assertEqual(saved['state'], 'waiting_for_review', saved)
+        review = {'script_reviewed': True, 'sources_reviewed': True, 'audio_auditioned': True}
+        accept = route + '/workflows/' + run['id'] + '/accept'
+        snapshot = self.data / 'workflows' / run['id'] / 'snapshot'
+        (snapshot / 'image.png').rename(snapshot / 'image.png.away')
+        status, failed = self.call(accept, review, 'POST')
+        self.assertEqual(status, 409, failed)
+        destination = json.loads((self.data / 'workflows' / run['id'] / 'run.json').read_text(encoding='utf8'))['acceptance']['project_id']
+        # A process that stopped while copying leaves this run's unpublished staging folder behind.
+        staging = self.data / 'projects' / ('.proposal-' + destination)
+        staging.mkdir()
+        (staging / 'half-copied.bin').write_bytes(b'interrupted')
+        (snapshot / 'image.png.away').rename(snapshot / 'image.png')
+        status, accepted = self.call(accept, review, 'POST')
+        self.assertEqual(status, 200, accepted)
+        self.assertEqual(accepted['id'], destination)
+        self.assertFalse(staging.exists())
+        published = self.data / 'projects' / destination
+        self.assertTrue((published / 'image.png').is_file())
+        self.assertFalse((published / 'half-copied.bin').exists())
+        # Repeating the same acceptance returns the published project instead of creating another.
+        status, again = self.call(accept, review, 'POST')
+        self.assertEqual(status, 200, again)
+        self.assertEqual(again['id'], destination)
+
     def test_manual_captions_are_used_in_real_export(self):
         project, folder, route = self.project()
         status, result = self.call(route + "/captions", {"srt_content": "1\n00:00:00,050 --> 00:00:00,900\nCORRECTED_CAPTION\n"}, "PUT")
@@ -676,6 +713,29 @@ class StudioTests(unittest.TestCase):
             self.assertIsNone(result['captions'])
             self.assertIsNone(result['render'])
             self.assertTrue((folder / 'research.json').exists())
+        finally:
+            MockOllama.openai_queue = []
+            self.call('/api/settings', {'openai': ''}, 'PUT')
+
+    def test_new_analysis_retires_the_old_camera_copy_and_archives_the_previous_script(self):
+        project, folder, route = self.project()
+        old_beats = project['package']['visual_beats']
+        # Everything below was built for the regions of the previous analysis.
+        project.update(camera_plan_previous={'beats': old_beats, 'effects': []}, creative_source_beats=old_beats, editorial_source_beats=old_beats,
+                       editorial_timeline=[{'start': 0, 'end': 1}], editing_report={'planner': 'manual-edit-v1'}, editorial_direction={'source': 'user-authored'},
+                       effects_report={'status': 'complete'}, caption_alignment_warning='A warning about the previous voice alignment.')
+        (folder / 'project.json').write_text(json.dumps(project), encoding='utf8')
+        try:
+            self.assertEqual(self.call('/api/settings', {'openai': 'sk-proj-vision-test-only', 'openai_model': 'gpt-6-luna'}, 'PUT')[0], 200)
+            MockOllama.openai_queue = [self.ai_stream(self.vision_response())]
+            status, result = self.call(route + '/research?ai_provider=openai', {}, 'POST')
+            self.assertEqual(status, 200, result)
+            for field in ('package', 'captions', 'render', 'camera_plan_previous', 'creative_source_beats', 'editorial_source_beats',
+                          'editorial_timeline', 'editing_report', 'editorial_direction', 'effects_report', 'caption_alignment_warning'):
+                self.assertIsNone(result[field], field)
+            # A camera planned for other regions can no longer be restored onto a later script.
+            self.assertEqual(self.call(route + '/camera-plan/restore', {}, 'POST')[0], 400)
+            self.assertEqual(result['package_history'][-1]['package']['script'], project['package']['script'])
         finally:
             MockOllama.openai_queue = []
             self.call('/api/settings', {'openai': ''}, 'PUT')
@@ -1208,6 +1268,23 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(qa['render_motion_spans'], 2)
         self.assertLessEqual(qa['longest_static_seconds'], .8)
         self.assertEqual(result['package']['visual_beats'], beats)
+
+    def test_render_keeps_saved_camera_pacing_and_effect_planning_choices(self):
+        project, folder, route = self.project(duration=2)
+        project['editing_report'] = {'planner': 'manual-edit-v1'}
+        project['editing_settings'] = {'sync_mode': 'keep_original', 'quality': 'balanced', 'camera_pacing': 'calm',
+                                       'visual_effects_mode': 'off', 'manual_override': True}
+        (folder / 'project.json').write_text(json.dumps(project), encoding='utf8')
+        status, result = self.call(route + '/render', {'add_outro': False, 'render_profile': 'preview', 'edit_sync_mode': 'keep_original'}, 'POST')
+        self.assertEqual(status, 200, result)
+        # Exporting must not reset the choices the next camera replan would use,
+        # or "Keep existing effects" silently turns back into paid AI planning.
+        settings = result['editing_settings']
+        self.assertEqual(settings['camera_pacing'], 'calm')
+        self.assertEqual(settings['visual_effects_mode'], 'off')
+        self.assertIs(settings['manual_override'], True)
+        self.assertEqual(settings['sync_mode'], 'keep_original')
+        self.assertEqual(settings['quality'], 'balanced')
 
     def test_genuine_camera_qa_failure_explains_reason_and_preserves_export(self):
         project, folder, route = self.project(duration=2)

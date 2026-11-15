@@ -145,3 +145,14 @@ test("HTTP evidence GET is read-only and PUT preserves script/media while requir
   const changedSource = loadProject(); changedSource.research.sources[0].summary += " Updated."; fs.writeFileSync(projectFile, JSON.stringify(changedSource));
   const stale: any = await (await fetch(url)).json(); assert.equal(stale.claims[0].state, "stale"); assert.equal(saves, 1);
 });
+
+test("easily missed details from the visual analysis become story observations; older analyses keep their exact pack", () => {
+  const project: any = { id: "b".repeat(32), image_filename: "image.png",
+    analysis: { result: { visible_subjects: ["A man stands in the doorway."], composition: "A crowded room opens toward the left doorway." } } };
+  const before = buildEvidencePack(project, { available: true, sha256: "f".repeat(64) });
+  project.analysis.result.notable_details = ["A boy at the table has already turned toward the door."];
+  const after = buildEvidencePack(project, { available: true, sha256: "f".repeat(64) });
+  assert.deepEqual(after.observations.map(row => row.text), ["A man stands in the doorway.", "A boy at the table has already turned toward the door.", "A crowded room opens toward the left doorway."]);
+  delete project.analysis.result.notable_details;
+  assert.equal(buildEvidencePack(project, { available: true, sha256: "f".repeat(64) }).version, before.version);
+});

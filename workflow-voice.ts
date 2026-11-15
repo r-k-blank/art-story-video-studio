@@ -6,7 +6,7 @@ import { inspectMyVoiceInstallation } from "./myvoice-installation.js";
 import { inputError } from "./studio-core.js";
 import { preparePronunciation } from "./pronunciation.js";
 import { pronunciationCurrent } from "./voice-pronunciation.js";
-import { compileVoiceDirection, JOSEFF_VOICE_ID } from "./voice-director.js";
+import { compileVoiceDirection, DEFAULT_DIRECTION_INTENSITY, JOSEFF_VOICE_ID } from "./voice-director.js";
 import { voiceJobMatchesIntent } from "./voice-revision-intent.js";
 type Provider = Pick<MyVoiceProvider, "status" | "plan" | "gpuPreflight" | "releaseRuntime" | "submit" | "job" | "audio" | "cancel">;
 type Dependencies = { configuration: () => { root: string; voiceId: string }; loadProject: (id: string) => any;
@@ -56,8 +56,10 @@ export function workflowVoiceServices(deps: Dependencies) {
         const beats = Array.isArray(project.package.story?.narrative_beats) ? project.package.story.narrative_beats.map((beat: any) => ({
           role: beat.role, excerpt: preparePronunciation(beat.excerpt, project.pronunciation?.entries ?? []).spoken_text,
         })) : undefined;
+        // An unattended run cannot ask for an emotional style, so it keeps the
+        // native delivery; accents remain an explicit choice in the voice panel.
         const compiled = compileVoiceDirection({ text: pronunciation.spoken_text, canonicalPlan, profiles: status.profiles, catalog_sha256: status.catalog_sha256,
-          beats, profile_id: status.voice.id === JOSEFF_VOICE_ID ? "joseff_documentary_v1" : "documentary_v1", intensity: "restrained" });
+          beats, profile_id: status.voice.id === JOSEFF_VOICE_ID ? "joseff_documentary_v1" : "documentary_v1", intensity: DEFAULT_DIRECTION_INTENSITY });
         const plan = compiled.plan;
         const operationId = randomUUID();
         operation = { version: 1, project_id: project.id, operation_id: operationId, plan_id: randomUUID(), status: "submitting",
