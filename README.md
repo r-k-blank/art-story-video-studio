@@ -2,7 +2,7 @@
 
 ## MyVoice — instalare și conectare la serviciul local
 
-În **AI, local voice and music settings → Local voice — MyVoice**, configurează folderul MyVoice și ID-ul mostrei salvate. Valorile inițiale indică instalarea `D:/MyVoice` și vocea Joseff deja existentă. Salvează setările și apasă **Check MyVoice installation**. Verificarea citește mostra și calculează amprenta ei SHA-256, verifică fișierele motoarelor și importurile pe CPU; nu generează voce, nu descarcă modele și nu testează sinteza GPU.
+În **Settings** (butonul din dreapta sus) → **Local voice — MyVoice**, configurează folderul MyVoice și ID-ul mostrei salvate. Valorile inițiale indică instalarea `D:/MyVoice` și vocea Joseff deja existentă. Salvează setările și apasă **Check MyVoice installation**. Verificarea citește mostra și calculează amprenta ei SHA-256, verifică fișierele motoarelor și importurile pe CPU; nu generează voce, nu descarcă modele și nu testează sinteza GPU.
 
 Apasă **Check running MyVoice** pentru a verifica serviciul, vocea salvată și interpretările disponibile; nici acest buton nu generează audio. Aplicația desktop instalată încearcă la pornire să asigure serviciul MyVoice partajat, prin ajutorul `myvoice.managed_service` al instalării configurate, ca proces separat de backendul Studio. La închidere Studio își eliberează doar propria înregistrare de client: nu oprește serviciul și nu anulează lucrările altui client (demonstrația completă în aplicația desktop, cu o lucrare activă, rămâne deschisă în tichetul F1-06). În modul de dezvoltare (`npm run dev`) MyVoice se deschide separat. O instanță deja pornită trebuie redeschisă după încheierea lucrărilor active pentru a încărca sursa MyVoice actualizată.
 
@@ -16,13 +16,14 @@ API-ul Studio poate pregăti un plan pentru scenariul salvat și aprobat, trimit
 
 **Interpretarea implicită este cea nativă MyVoice:** presetul calm IndexTTS, ritm 1,00× și pauză de 200 ms între pasaje, fără accente emoționale adăugate. Accentele („Restrained accents”, „Clear accents”) se aleg explicit în **Voice style & listening comparison** și urmează pasajele poveștii; aceeași regulă se aplică și rulărilor automate AutoDraft, care păstrează interpretarea calmă. Dacă ai rescris manual scenariul, interpretarea calmă rămâne disponibilă; accentele cer o poveste regenerată pentru textul curent.
 
-**Versiunea desktop 1.2.4:** pentru produsul „Art Story Video Studio 1.2”, conține:
+**Versiunea desktop 1.2.5:** pentru produsul „Art Story Video Studio 1.2”, conține:
 - corecțiile auditului din 14 noiembrie 2026;
 - prompturile de conținut din 15 noiembrie 2026 (hook-uri, scenariu, titlu, descriere, hashtaguri și cameră);
 - reparația verificării editoriale: termenii din surse nu mai sunt definiți din cunoștințe generale, iar un draft respins este rescris automat o dată înainte de eroare;
-- camera condusă de narațiune: subiectul numit apare în cadru, regizorul AI cunoaște limita reală de zoom și partea vizibilă a tabloului, fără tăieturi între încadrări identice și fără dus-întors pe același subiect.
+- camera condusă de narațiune: subiectul numit apare în cadru, regizorul AI cunoaște limita reală de zoom și partea vizibilă a tabloului, fără tăieturi între încadrări identice și fără dus-întors pe același subiect;
+- interfața compactă: bară de sus cu Settings ca panou suprapus, navigare pe pași cu bife, bara proiectului pe un rând, pasul 4 reorganizat și afirmațiile afișate o singură dată.
 
-Installerul actualizează o instalare 1.2.0–1.2.3 existentă, iar instalările 1.0 și 1.1 rămân separate pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent. Installerele anterioare rămân disponibile în `build/downloads`.
+Installerul actualizează o instalare 1.2.0–1.2.4 existentă, iar instalările 1.0 și 1.1 rămân separate pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent. Installerele anterioare rămân disponibile în `build/downloads`.
 
 ## Acoperirea audio și verificarea camerei
 
@@ -94,7 +95,7 @@ Analiza vizuală nouă poate identifica până la 18 regiuni semantice utile, in
 ## Configurarea OpenAI
 
 1. Încarcă separat credit în contul OpenAI API și creează o cheie pentru proiectul tău. Un abonament ChatGPT nu include credit API.
-2. În aplicație, deschide **AI settings and music folder**. Introdu cheia în **OpenAI API key**, păstrează modelul `gpt-6-luna` (sau un model compatibil disponibil contului tău) și apasă **Save AI settings**.
+2. În aplicație, deschide **Settings** (dreapta sus). Introdu cheia în **OpenAI API key**, păstrează modelul `gpt-6-luna` (sau un model compatibil disponibil contului tău) și apasă **Save AI settings**.
 3. Alege **OpenAI — configured model** în **AI provider**. Astfel, generarea folosește direct OpenAI. În Auto, ordinea este Local → OpenAI → Groq → Gemini.
 4. **Check saved OpenAI key** verifică autentificarea și accesul la model fără generare de conținut. Verificarea nu confirmă soldul sau cota de generare. Cheile cu permisiuni restrânse au nevoie de acces la citirea modelului pentru acest control și de scriere în Responses pentru generare.
 5. Încarcă imaginea, rulează analiza vizuală și generează scenariul. Aceste cereri consumă credit API. Vocea se încarcă separat; exportul video rămâne local.
@@ -119,7 +120,7 @@ Interfața Tauri, proiectele, analiza geometrică, sincronizarea vocii și randa
 
 Installerul nativ este produs în:
 
-`build/downloads/Art Story Video Studio 1.2_1.2.4_x64-setup.exe`
+`build/downloads/Art Story Video Studio 1.2_1.2.5_x64-setup.exe`
 
 După instalare, aplicația pornește într-o fereastră proprie, lansează backend-ul local și îl oprește automat la ieșire. `run-desktop.cmd` rămâne disponibil doar ca launcher de dezvoltare/fallback.
 
@@ -143,6 +144,8 @@ npm run dev
 Aplicația de dezvoltare este disponibilă la `http://127.0.0.1:3000`. Dezvoltarea și construirea installerului necesită FFmpeg și FFprobe în `PATH`. Varianta desktop instalată folosește un port disponibil și verifică identitatea backend-ului înainte de deschiderea ferestrei.
 
 ## Flux de lucru
+
+**Interfața:** bara de sus conține starea serviciilor locale și **Settings** (furnizor AI, chei, folderul de muzică, MyVoice), deschise ca panou suprapus care se închide la clic în afara lui sau cu Escape. Cu un proiect deschis, lista din stânga duce la fiecare pas (Project, Image & research, Script & camera, Voice & export, Production runs, Results), evidențiază pasul vizibil și bifează pașii terminați; sub 1180 px lățime devine o bandă orizontală. Bara proiectului are durata țintă, descărcările JSON, **Edit settings** (setările proiectului), **Projects** (lista proiectelor locale) și **Delete**.
 
 **Efecte planificate de AI:** după analiza imaginii și alinierea vocii, alege **Plan tasteful spotlights** și apasă **Plan camera & effects**. AI-ul compune camera și propune accente rare, legate de cuvintele rostite; motorul local izolează obiectele, verifică vizibilitatea lor în camera finală și trimite previzualizarea pentru o verificare vizuală AI. Numai selecțiile acceptate sunt adăugate în video. **Plan spotlights with AI** actualizează doar efectele pentru camera existentă. Zero efecte este un rezultat valid. Efectele editate manual se păstrează, iar **Restore previous camera plan** recuperează camera și efectele împreună. Planificarea și verificarea vizuală pot consuma credit API; exportul folosește selecțiile salvate și nu face apeluri AI suplimentare. Integrarea folosește [răspunsuri structurate](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) și [imagini de intrare](https://developers.openai.com/api/docs/guides/images-vision).
 

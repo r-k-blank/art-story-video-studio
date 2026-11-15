@@ -378,13 +378,18 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
     const claims = usableClaims(pack).filter(c => narrative.beats.some(b => b.claim_ids.includes(c.claim_id)));
     const sources = new Map(quotableSources(pack).map(source => [source.source_id, source]));
     const quotes = narrative.beats.flatMap((b: any) => (b.source_refs || []).map((ref: any) => ({ ...ref, source: sources.get(ref.source_id) })));
+    // Several beats often cite the same quote; the editor reviews each claim once.
+    const distinct = (items: string[]) => [...new Set(items)];
+    const sourceKeys = new Set<string>();
+    const claimSources = [...claims.flatMap(c => c.source_refs.map(r => ({ claim: c.text, source_url: pack.sources.find(s => s.source_id === r.source_id)?.url }))),
+      ...quotes.map(q => ({ claim: q.quote, source_url: q.source?.url }))]
+      .filter(entry => { const key = `${entry.claim}\u0000${entry.source_url ?? ""}`; if (sourceKeys.has(key)) return false; sourceKeys.add(key); return true; });
     const raw = { script: narrative.script, metadata,
       recommended_seconds: seconds, word_count: total, duration_rationale: `Editorial estimate at about ${NARRATION_WORDS_PER_SECOND} spoken words per second; the adopted voice master sets actual timing.`, visual_beats: beats,
-      claims_used: [...claims.map(c => c.text), ...quotes.map(q => q.quote)],
-      claim_sources: [...claims.flatMap(c => c.source_refs.map(r => ({ claim: c.text, source_url: pack.sources.find(s => s.source_id === r.source_id)?.url }))),
-        ...quotes.map(q => ({ claim: q.quote, source_url: q.source?.url }))],
-      claims_to_verify: [...claims.filter(c => !["supported", "reviewed"].includes(c.state)).map(c => c.text),
-        ...quotes.map(q => `Check against ${q.source?.title || "its source"}: “${q.quote}”`), ...review.issues.map(i => i.reason)],
+      claims_used: distinct([...claims.map(c => c.text), ...quotes.map(q => q.quote)]),
+      claim_sources: claimSources,
+      claims_to_verify: distinct([...claims.filter(c => !["supported", "reviewed"].includes(c.state)).map(c => c.text),
+        ...quotes.map(q => `Check against ${q.source?.title || "its source"}: “${q.quote}”`), ...review.issues.map(i => i.reason)]),
       music: { mood: "Optional restrained documentary bed", search_terms: [], libraries: [] },
       provider: response.provider, model: response.model, status: "draft_needs_editor_approval", source_review_required: true, sources_reviewed: false,
       story: { brief_id: project.story.brief_id, hook_id: hook.id, evidence_version: pack.version, narrative_beats: narrative.beats, publishing,

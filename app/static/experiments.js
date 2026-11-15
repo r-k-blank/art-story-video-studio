@@ -1,7 +1,7 @@
 // Manual observations only. This widget never publishes or calls platform APIs.
 export function mountExperiments(host, { api, getProject, onError = () => {} }) {
   const panel = document.createElement('section');
-  panel.className = 'panel'; panel.hidden = true;
+  panel.className = 'panel'; panel.id = 'experiments-panel'; panel.hidden = true;
   panel.innerHTML = `<div class="section-heading"><div><h2>Results &amp; comparisons</h2><p>Keep each exported variant and compare observations you actually collected.</p></div></div>
     <p data-role="status" class="hint" role="status"></p>
     <div class="actions"><button type="button" data-action="refresh">Refresh results</button><button type="button" data-action="capture">Capture current export</button><a data-role="download">Download experiment data</a><a data-role="template">CSV template</a></div>

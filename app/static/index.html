@@ -7,267 +7,314 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <main class="shell">
-      <header class="hero">
-        <div>
-          <p class="eyebrow">LOCAL EDITING • REVIEWABLE RESULTS</p>
-          <h1>Art Story Video Studio</h1>
-          <p class="lede">Turn a painting into an English video package—research, script, music brief, captions, and a polished camera move—while you retain the editorial approval.</p>
-          
-          <details class="settings-panel"><summary>AI, local voice and music settings</summary>
-          <div class="ai-provider-box">
-            <label>AI provider
-              <select id="ai-provider-select">
-                <option value="auto">Auto — Local → OpenAI → Groq → Gemini</option>
-                <option value="local">Local only — Qwen3-VL 4B</option>
-                <option value="openai">OpenAI — configured model</option>
-                <option value="groq">Groq — configured model</option>
-                <option value="gemini">Gemini</option>
-              </select>
-            </label>
-            <label>OpenAI API key <span class="optional">API credit required</span><input id="openai-key-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" /></label>
-            <label>OpenAI model<input id="openai-model-setting" type="text" placeholder="gpt-6-luna" /></label>
-            <label>Groq API key <span class="optional">free tier</span><input id="groq-key-input" type="password" placeholder="gsk_…" autocomplete="off" /></label>
-            <label>Gemini API key <span class="optional">optional fallback</span><input id="gemini-key-input" type="password" placeholder="AIzaSy…" autocomplete="off" /></label>
-            <label>Gemini model<input id="gemini-model-setting" type="text" /></label>
-            <label>Groq model<input id="groq-model-setting" type="text" /></label>
-            <label class="wide">Music folder<input id="music-directory" type="text" placeholder="Full path to your music folder" /></label>
-            <details class="wide myvoice-settings">
-              <summary>Local voice — MyVoice</summary>
-              <p class="hint">Use the Joseff voice already saved in MyVoice. Check the installation before connecting speech generation.</p>
-              <label>MyVoice folder<input id="myvoice-directory" type="text" placeholder="D:\MyVoice" spellcheck="false" /></label>
-              <label>Saved voice ID<input id="myvoice-voice-id" type="text" spellcheck="false" /></label>
-              <button type="button" id="check-myvoice-btn" class="secondary-btn">Check MyVoice installation</button>
-              <p id="myvoice-check-status" class="hint" role="status"></p>
-              <ul id="myvoice-check-details" class="hint"></ul>
-              <p class="hint">This checks the saved reference, model files and CPU imports. It does not generate speech, download models or test GPU synthesis.</p>
-              <button type="button" id="check-myvoice-service-btn" class="secondary-btn">Check running MyVoice</button>
-              <p id="myvoice-service-status" class="hint" role="status"></p>
-              <ul id="myvoice-service-details" class="hint"></ul>
-              <p class="hint">Open MyVoice separately, then check the connection. This does not start speech generation.</p>
-            </details>
-            <label class="checkbox wide"><input id="clear-saved-keys" type="checkbox" /> Remove saved API keys when saving settings</label>
-            <p class="hint wide">Auto sends the image, script and supplied research to configured cloud providers if local AI fails. Choose Local only to keep AI processing on this computer. Cloud usage depends on your provider plan.</p>
-            <button type="button" id="save-ai-settings-btn" class="secondary-btn">Save AI settings</button>
-            <button type="button" id="check-openai-btn" class="secondary-btn">Check saved OpenAI key</button>
-            <span id="openai-check-status" class="hint wide" role="status"></span>
-            <p class="hint wide">For OpenAI: enter your key, save settings, select OpenAI, then generate. Keys stay on this computer, protected by Windows. Checking verifies key and model access without generating content; it does not verify available credit.</p>
-            <button type="button" id="pull-local-model-btn" class="secondary-btn" hidden>Download Qwen3-VL 4B</button>
-            <span id="ai-provider-status" class="ai-provider-status">Checking providers…</span>
-            <button type="button" id="save-gemini-key-btn" hidden>Save Key</button>
-            <span id="gemini-key-status" hidden></span>
+    <header class="app-bar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">AS</span>
+        <div class="brand-text"><strong>Art Story Video Studio</strong><span>Painting to narrated video · editorial approval stays with you</span></div>
+      </div>
+      <div class="app-bar-actions">
+        <div id="system-status" class="status pending">Checking desktop services…</div>
+        <details class="settings-panel">
+          <summary>Settings</summary>
+          <div class="settings-popover">
+            <div class="ai-provider-box">
+              <section class="settings-group">
+                <h3>AI provider</h3>
+                <label>Provider
+                  <select id="ai-provider-select">
+                    <option value="auto">Auto — Local → OpenAI → Groq → Gemini</option>
+                    <option value="local">Local only — Qwen3-VL 4B</option>
+                    <option value="openai">OpenAI — configured model</option>
+                    <option value="groq">Groq — configured model</option>
+                    <option value="gemini">Gemini</option>
+                  </select>
+                </label>
+                <span id="ai-provider-status" class="ai-provider-status">Checking providers…</span>
+                <button type="button" id="pull-local-model-btn" class="secondary-btn" hidden>Download Qwen3-VL 4B</button>
+                <p class="hint">Auto sends the image, script and supplied research to configured cloud providers if local AI fails. Choose Local only to keep AI processing on this computer. Cloud usage depends on your provider plan.</p>
+              </section>
+              <section class="settings-group">
+                <h3>API keys and models</h3>
+                <div class="settings-fields">
+                  <label>OpenAI API key <span class="optional">API credit required</span><input id="openai-key-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" /></label>
+                  <label>OpenAI model<input id="openai-model-setting" type="text" placeholder="gpt-6-luna" /></label>
+                  <label>Groq API key <span class="optional">free tier</span><input id="groq-key-input" type="password" placeholder="gsk_…" autocomplete="off" /></label>
+                  <label>Groq model<input id="groq-model-setting" type="text" /></label>
+                  <label>Gemini API key <span class="optional">optional fallback</span><input id="gemini-key-input" type="password" placeholder="AIzaSy…" autocomplete="off" /></label>
+                  <label>Gemini model<input id="gemini-model-setting" type="text" /></label>
+                </div>
+                <p class="hint">For OpenAI: enter your key, save settings, select OpenAI, then generate. Keys stay on this computer, protected by Windows. Checking verifies key and model access without generating content; it does not verify available credit.</p>
+              </section>
+              <section class="settings-group">
+                <h3>Music and local voice</h3>
+                <label>Music folder<input id="music-directory" type="text" placeholder="Full path to your music folder" /></label>
+                <details class="myvoice-settings">
+                  <summary>Local voice — MyVoice</summary>
+                  <p class="hint">Use the Joseff voice already saved in MyVoice. Check the installation before connecting speech generation.</p>
+                  <div class="settings-fields">
+                    <label>MyVoice folder<input id="myvoice-directory" type="text" placeholder="D:\MyVoice" spellcheck="false" /></label>
+                    <label>Saved voice ID<input id="myvoice-voice-id" type="text" spellcheck="false" /></label>
+                  </div>
+                  <div class="button-row">
+                    <button type="button" id="check-myvoice-btn" class="secondary-btn">Check MyVoice installation</button>
+                    <button type="button" id="check-myvoice-service-btn" class="secondary-btn">Check running MyVoice</button>
+                  </div>
+                  <p id="myvoice-check-status" class="hint" role="status"></p>
+                  <ul id="myvoice-check-details" class="hint"></ul>
+                  <p id="myvoice-service-status" class="hint" role="status"></p>
+                  <ul id="myvoice-service-details" class="hint"></ul>
+                  <p class="hint">The installation check reads the saved reference, model files and CPU imports. The service check needs MyVoice open separately. Neither generates speech, downloads models or tests GPU synthesis.</p>
+                </details>
+              </section>
+              <footer class="settings-footer">
+                <label class="checkbox"><input id="clear-saved-keys" type="checkbox" /> Remove saved API keys when saving settings</label>
+                <div class="button-row">
+                  <button type="button" id="check-openai-btn" class="secondary-btn">Check saved OpenAI key</button>
+                  <button type="button" id="save-ai-settings-btn" class="primary">Save AI settings</button>
+                </div>
+                <span id="openai-check-status" class="hint" role="status"></span>
+              </footer>
+              <button type="button" id="save-gemini-key-btn" hidden>Save Key</button>
+              <span id="gemini-key-status" hidden></span>
+            </div>
           </div>
-          </details>
-        </div>
-          <div id="system-status" class="status pending">Checking desktop services…</div>
-      </header>
+        </details>
+      </div>
+    </header>
 
+    <main class="shell">
       <section id="alerts" aria-live="polite"></section>
       <div class="workflow-status"><p id="next-action">Create a project to begin.</p><span id="draft-status" role="status">All edits saved</span><button id="undo-draft" type="button" class="secondary-btn">Restore previous draft</button></div>
       <section id="operation-panel" class="operation-panel" hidden aria-live="polite">
         <strong id="operation-label">Working...</strong><progress id="operation-progress" max="100" aria-label="Current operation progress"></progress><span id="operation-remaining" class="hint"></span><button id="cancel-operation" type="button">Cancel operation</button>
       </section>
 
-      <details class="panel intro" id="project-panel" open>
-        <summary>Project settings</summary>
-        <div class="section-heading">
-          <div><span class="step">1</span><h2>Start with a verified project</h2></div>
-          <button type="button" id="start-fresh-btn" class="secondary-btn" style="margin-left: auto;">✨ New project from scratch</button>
-        </div>
-        <form id="project-form" class="grid-form">
-          <label>Artist / author<input name="artist" required maxlength="160" placeholder="e.g. Vincent van Gogh" /></label>
-          <label>Artwork title <span class="optional">optional but recommended</span><input name="artwork_title" maxlength="220" placeholder="e.g. The Starry Night" /></label>
-          <label class="wide">
-            Requested video &amp; narration length (seconds)
-            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:6px;">
-              <input type="number" name="requested_seconds" id="requested-seconds-input" min="5" max="600" value="60" step="1" required style="width: 120px; font-weight: 600; font-size: 1rem; padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1;" />
-              <span style="font-size: 0.9rem; font-weight: 500; color: #64748b;">seconds</span>
-              <div class="preset-chips" style="display:flex; gap:6px; flex-wrap:wrap; margin-left: 8px;">
-                <button type="button" class="preset-btn" data-sec="15" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">15s</button>
-                <button type="button" class="preset-btn" data-sec="30" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">30s</button>
-                <button type="button" class="preset-btn" data-sec="45" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">45s</button>
-                <button type="button" class="preset-btn" data-sec="60" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer; font-weight:bold;">60s</button>
-                <button type="button" class="preset-btn" data-sec="90" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">90s</button>
-                <button type="button" class="preset-btn" data-sec="120" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">120s</button>
-                <button type="button" class="preset-btn" data-sec="180" style="padding:4px 10px; font-size:0.8rem; border-radius:12px; border:1px solid #cbd5e1; background:#f8fafc; cursor:pointer;">3 min</button>
-              </div>
-            </div>
-            <span id="target-words-hint" class="hint" style="margin-top:4px; display:block;">🎯 Target narration speed: ~150 words for 60s video (~2.5 words/sec, measured on real voice-overs).</span>
-          </label>
-          <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
-          <label class="wide">Your script manual / editorial instructions<textarea name="manual_notes" rows="4" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
-          <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
-          <button class="primary wide" type="submit">Create project</button>
-        </form>
-      </details>
-
-      <section class="panel recent-projects" id="recent-projects" hidden>
-        <div class="section-heading">
-          <div><h2>Resume an existing local project</h2></div>
-          <p>Your files stay on this computer.</p>
-        </div>
-        <div id="recent-project-list" class="recent-project-list"></div>
-      </section>
-
-      <section id="workspace" hidden>
-        <nav class="project-bar">
-          <span id="project-name">Project</span>
-          <span id="project-id" class="muted"></span>
-          <div style="display:flex; align-items:center; gap:6px; margin-left:16px; background:rgba(0,0,0,0.04); padding:4px 10px; border-radius:8px; border:1px solid rgba(0,0,0,0.08);">
-            <span style="font-size:0.85rem; font-weight:600; color:var(--text-heading, #1e293b);">⏱️ Target:</span>
-            <input id="workspace-duration-input" type="number" min="5" max="600" step="1" value="60" style="width:70px; padding:4px 8px; font-size:0.85rem; font-weight:600; border-radius:6px; border:1px solid #cbd5e1; text-align:center;" />
-            <span style="font-size:0.85rem; font-weight:500; color:#64748b;">sec</span>
-            <button type="button" id="update-duration-btn" class="secondary-btn" style="padding:4px 10px; font-size:0.8rem; height: auto;">Update</button>
-          </div>
-          <div class="project-bar-actions" style="margin-left:auto; display:flex; gap:10px; align-items:center;">
-            <button type="button" id="workspace-new-btn" class="secondary-btn">✨ New Project</button>
-            <button type="button" id="workspace-delete-btn" class="danger-btn">🗑️ Delete Project</button>
-            <a id="research-download" hidden download>Download research JSON</a>
-            <a id="package-download" hidden download>Download package JSON</a>
-          </div>
+      <div class="app-layout">
+        <nav class="step-nav" id="step-nav" aria-label="Workflow steps">
+          <a href="#project-panel" data-step="project"><span class="step-dot">1</span><span>Project</span></a>
+          <a href="#research-panel" data-step="research"><span class="step-dot">2</span><span>Image &amp; research</span></a>
+          <a href="#script-panel" data-step="script"><span class="step-dot">3</span><span>Script &amp; camera</span></a>
+          <a href="#voice-panel" data-step="voice"><span class="step-dot">4</span><span>Voice &amp; export</span></a>
+          <a href="#workflows-panel" data-step="runs" class="step-extra"><span class="step-dot">·</span><span>Production runs</span></a>
+          <a href="#experiments-panel" data-step="results" class="step-extra"><span class="step-dot">·</span><span>Results</span></a>
         </nav>
 
-        <section class="panel">
-          <div class="section-heading">
-            <div><span class="step">2</span><h2>Image, research, and visual analysis</h2></div>
-            <p>Factual extracts are linked. The model keeps observations separate from facts.</p>
-          </div>
-          <div class="two-column">
-            <div>
-              <label class="dropzone">Artwork image (JPG, PNG, WebP)<input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" /><span id="image-upload-label">Choose image</span></label>
-              <img id="image-preview" class="art-preview" alt="Artwork preview" hidden />
+        <div class="app-content">
+          <nav class="project-bar" aria-label="Current project">
+            <div class="project-title"><span id="project-name">Project</span><span id="project-id" class="muted"></span></div>
+            <div class="duration-control">
+              <label for="workspace-duration-input">Target</label>
+              <input id="workspace-duration-input" type="number" min="5" max="600" step="1" value="60" />
+              <span class="muted">sec</span>
+              <button type="button" id="update-duration-btn" class="secondary-btn">Update</button>
             </div>
-            <div class="action-card">
-              <label>Vision task<input id="vision-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">Selected AI provider + local coordinate and crop verification</span></label>
-              <button id="research-button" class="primary" disabled>Research &amp; analyze</button>
-              <p class="hint">Auto tries local Qwen first, then configured cloud fallbacks. Wikipedia remains the factual source.</p>
+            <div class="project-bar-actions">
+              <a id="research-download" hidden download>Research JSON</a>
+              <a id="package-download" hidden download>Package JSON</a>
+              <button type="button" class="secondary-btn" data-open-panel="project-panel">Edit settings</button>
+              <button type="button" id="workspace-new-btn" class="secondary-btn">Projects</button>
+              <button type="button" id="workspace-delete-btn" class="danger-btn" aria-label="Delete project">Delete</button>
             </div>
-          </div>
-          <div id="research-results" class="results" hidden></div>
-        </section>
+          </nav>
 
-        <section class="panel" id="script-panel">
-          <div class="section-heading">
-            <div><span class="step">3</span><h2>English script and creative package</h2></div>
-            <p>Generation never substitutes for your editorial approval.</p>
-          </div>
-          <div class="action-row">
-            <label>Writing task<input id="text-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">The selected AI provider returns a validated script and camera package</span></label>
-            <button id="package-button" class="primary" disabled>Create English package</button>
-          </div>
-          <div id="package-results" class="results" hidden></div>
-        </section>
-
-        <section class="panel" id="voice-panel">
-          <div class="section-heading">
-            <div><span class="step">4</span><h2>Voice-over, captions, and final render</h2></div>
-            <p>Generate with your saved MyVoice voice or upload a recording. Listen to a take before using it; the final video follows its real duration.</p>
-          </div>
-          <div id="local-voice-card" class="local-voice-card">
-            <div class="local-voice-heading"><div><h3>Saved MyVoice voice</h3><p class="hint">Use the approved English script and the voice selected in Settings. MyVoice must be open separately.</p></div><button type="button" id="voice-refresh-btn">Check saved operation</button></div>
-            <div class="local-voice-options">
-              <label>Voice engine<select id="voice-engine"><option value="indextts">IndexTTS 2.5</option><option value="cosyvoice">CosyVoice 3</option></select></label>
-              <label>Interpretation<select id="voice-plan-mode"><option value="narrative">Direct from the story</option><option value="suggested">Suggest from the script</option><option value="manual">Use the engine's base interpretation</option></select></label>
+          <details class="panel intro" id="project-panel" open>
+            <summary>Project settings</summary>
+            <div class="section-heading">
+              <div><span class="step">1</span><h2>Start with a verified project</h2></div>
+              <button type="button" id="start-fresh-btn" class="secondary-btn">New project from scratch</button>
             </div>
-            <p id="voice-script-status" class="hint"></p>
-            <div class="local-voice-actions"><button type="button" id="voice-plan-btn">Prepare interpretation plan</button><button type="button" id="voice-generate-btn" class="primary">Generate approved script</button><button type="button" id="voice-retry-btn" hidden>Retry same operation</button><button type="button" id="voice-cancel-btn" class="danger-btn" hidden>Cancel synthesis</button><button type="button" id="voice-stop-waiting-btn" hidden>Stop waiting in Studio</button></div>
-            <p id="voice-operation-status" class="voice-operation-notice" role="status" aria-live="polite">No local voice operation selected.</p>
-            <p id="voice-event-status" class="hint" hidden></p>
-            <details id="voice-plan-details" hidden><summary>Interpretation by passage</summary><ol id="voice-plan-passages"></ol></details>
-            <div id="voice-take-review" class="voice-take-review" hidden>
-              <label>Saved takes<select id="voice-take-select"></select></label>
-              <p id="voice-take-info" class="hint"></p>
-              <audio id="voice-take-preview" controls preload="metadata"></audio>
-              <div class="local-voice-actions"><button type="button" id="voice-adopt-btn" class="primary" disabled>Use this take</button><span id="voice-audition-status" class="hint">Listen before using this take.</span></div>
-            </div>
-          </div>
-          <div class="three-column">
-            <div class="action-card">
-              <label class="dropzone">English voice-over<input id="audio-input" type="file" accept="audio/*" /><span id="audio-upload-label">Upload MP3, WAV, M4A…</span></label>
-              <audio id="audio-preview" controls hidden></audio>
-            </div>
-            <div class="action-card">
-              <label class="dropzone">Licensed music <span class="optional">optional</span><input id="music-input" type="file" accept="audio/*" /><span id="music-upload-label">Upload selected track</span></label>
-              <audio id="music-preview" controls hidden></audio>
-              <div class="music-library-box">
-                <label>Local music library
-                  <select id="music-library-select"><option value="">Loading music folder...</option></select>
-                </label>
-                <audio id="music-library-preview" controls hidden></audio>
-                <button type="button" id="use-library-track" disabled>Use selected track</button>
-                <p id="music-library-status" class="hint">Choose the local music folder in Settings.</p>
-              </div>
-            </div>
-            <div class="action-card stack">
-              <label>Editing quality
-                <select id="editing-quality">
-                  <option value="draft">Draft — fewer, calmer shots</option>
-                  <option value="balanced">Balanced</option>
-                  <option value="cinematic" selected>Cinematic — semantic director</option>
-                </select>
-              </label>
-              <label>Narration → montage synchronization
-                <select id="edit-sync-mode">
-                  <option value="hybrid" selected>Hybrid voice sync — recommended</option>
-                  <option value="regenerate">Regenerate montage from voice</option>
-                  <option value="keep_original">Keep original montage</option>
-                </select>
-              </label>
-              <p id="edit-sync-hint" class="hint">Preserves the original shot order, zoom and movement, then snaps shot boundaries to the real spoken phrases.</p>
-              <label class="checkbox"><input id="auto-edit-plan" type="checkbox" disabled /> Regenerate once more at final render</label>
-              <input id="caption-timing-mode" type="hidden" value="script-timing-v1" />
-              <label>Local speech model
-                <select id="speech-model">
-                  <option value="tiny">Tiny (fast preview)</option>
-                  <option value="small" selected>Small (recommended)</option>
-                  <option value="medium">Medium (slower, more accurate)</option>
-                </select>
-              </label>
-              <p class="hint"><strong>Caption timing:</strong> Faster-Whisper aligns the approved script to the real voice-over. The model downloads on first use.</p>
-              <button id="captions-button" disabled>Align voice &amp; generate captions</button>
-              <label class="checkbox"><input id="burn-captions" type="checkbox" checked /> Burn captions into MP4</label>
-              
-              <div id="caption-settings-wrapper" class="caption-settings-box">
-                <div class="caption-settings-grid">
-                  <label>Caption Position
-                    <select id="caption-position">
-                      <option value="adaptive" selected>✨ Auto — avoids the subject</option>
-                      <option value="bottom">⬇️ Bottom (Lower-Third)</option>
-                      <option value="middle">⏹️ Middle (Center)</option>
-                      <option value="top">⬆️ Top</option>
-                    </select>
-                  </label>
-                  <label>Caption Size
-                    <select id="caption-size">
-                      <option value="small">Small (Subtle)</option>
-                      <option value="medium" selected>Medium (Standard)</option>
-                      <option value="large">Large (Bold)</option>
-                      <option value="xlarge">Extra Large (High Visibility)</option>
-                    </select>
-                  </label>
-                  <label>Caption Style
-                    <select id="caption-style">
-                      <option value="cinematic" selected>Cinematic outline</option>
-                      <option value="minimal">Minimal</option>
-                      <option value="boxed">Readable box</option>
-                    </select>
-                  </label>
+            <form id="project-form" class="grid-form">
+              <label>Artist / author<input name="artist" required maxlength="160" placeholder="e.g. Vincent van Gogh" /></label>
+              <label>Artwork title <span class="optional">optional but recommended</span><input name="artwork_title" maxlength="220" placeholder="e.g. The Starry Night" /></label>
+              <div class="wide field-group">
+                <label for="requested-seconds-input">Requested video &amp; narration length</label>
+                <div class="duration-row">
+                  <div class="input-with-unit"><input type="number" name="requested_seconds" id="requested-seconds-input" min="5" max="600" value="60" step="1" required /><span>seconds</span></div>
+                  <div class="preset-chips" role="group" aria-label="Duration presets">
+                    <button type="button" class="preset-btn" data-sec="15">15s</button>
+                    <button type="button" class="preset-btn" data-sec="30">30s</button>
+                    <button type="button" class="preset-btn" data-sec="45">45s</button>
+                    <button type="button" class="preset-btn" data-sec="60">60s</button>
+                    <button type="button" class="preset-btn" data-sec="90">90s</button>
+                    <button type="button" class="preset-btn" data-sec="120">120s</button>
+                    <button type="button" class="preset-btn" data-sec="180">3 min</button>
+                  </div>
                 </div>
-                <p class="hint">Compact captions show up to 3 words in portrait or 4 in landscape, with at most two fitted lines. Auto places them away from the subject. Preview and export use the same phrase timing and line breaks.</p>
+                <span id="target-words-hint" class="hint">Target narration speed: ~150 words for 60s video (~2.5 words/sec, measured on real voice-overs).</span>
+              </div>
+              <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
+              <label class="wide">Editorial instructions <span class="optional">tone, audience, facts to emphasize</span><textarea name="manual_notes" rows="3" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
+              <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
+              <button class="primary wide" type="submit">Create project</button>
+            </form>
+          </details>
+
+          <section class="panel recent-projects" id="recent-projects" hidden>
+            <div class="section-heading">
+              <div><h2>Resume a local project</h2></div>
+              <p>Your files stay on this computer.</p>
+            </div>
+            <div id="recent-project-list" class="recent-project-list"></div>
+          </section>
+
+          <section id="workspace" hidden>
+            <section class="panel" id="research-panel">
+              <div class="section-heading">
+                <div><span class="step">2</span><h2>Image, research, and visual analysis</h2></div>
+                <p>Factual extracts are linked. The model keeps observations separate from facts.</p>
+              </div>
+              <div class="two-column">
+                <div>
+                  <label class="dropzone">Artwork image (JPG, PNG, WebP)<input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" /><span id="image-upload-label">Choose image</span></label>
+                  <img id="image-preview" class="art-preview" alt="Artwork preview" hidden />
+                </div>
+                <div class="action-card">
+                  <label>Vision task<input id="vision-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">Selected AI provider + local coordinate and crop verification</span></label>
+                  <button id="research-button" class="primary" disabled>Research &amp; analyze</button>
+                  <p class="hint">Auto tries local Qwen first, then configured cloud fallbacks. Wikipedia remains the factual source.</p>
+                </div>
+              </div>
+              <div id="research-results" class="results" hidden></div>
+            </section>
+
+            <section class="panel" id="script-panel">
+              <div class="section-heading">
+                <div><span class="step">3</span><h2>English script and creative package</h2></div>
+                <p>Generation never substitutes for your editorial approval.</p>
+              </div>
+              <div class="action-row">
+                <label>Writing task<input id="text-model" value="gemini-2.5-flash" hidden /><span class="provider-task-label">The selected AI provider returns a validated script and camera package</span></label>
+                <button id="package-button" class="primary" disabled>Create English package</button>
+              </div>
+              <div id="package-results" class="results" hidden></div>
+            </section>
+
+            <section class="panel" id="voice-panel">
+              <div class="section-heading">
+                <div><span class="step">4</span><h2>Voice-over, captions, and final render</h2></div>
+                <p>Generate with your saved MyVoice voice or upload a recording. Listen to a take before using it; the final video follows its real duration.</p>
+              </div>
+              <div id="local-voice-card" class="local-voice-card">
+                <div class="local-voice-heading"><div><h3>Saved MyVoice voice</h3><p class="hint">Use the approved English script and the voice selected in Settings. MyVoice must be open separately.</p></div><button type="button" id="voice-refresh-btn" class="secondary-btn">Check saved operation</button></div>
+                <div class="local-voice-options">
+                  <label>Voice engine<select id="voice-engine"><option value="indextts">IndexTTS 2.5</option><option value="cosyvoice">CosyVoice 3</option></select></label>
+                  <label>Interpretation<select id="voice-plan-mode"><option value="narrative">Direct from the story</option><option value="suggested">Suggest from the script</option><option value="manual">Use the engine's base interpretation</option></select></label>
+                </div>
+                <p id="voice-script-status" class="hint"></p>
+                <div class="local-voice-actions"><button type="button" id="voice-plan-btn">Prepare interpretation plan</button><button type="button" id="voice-generate-btn" class="primary">Generate approved script</button><button type="button" id="voice-retry-btn" hidden>Retry same operation</button><button type="button" id="voice-cancel-btn" class="danger-btn" hidden>Cancel synthesis</button><button type="button" id="voice-stop-waiting-btn" hidden>Stop waiting in Studio</button></div>
+                <p id="voice-operation-status" class="voice-operation-notice" role="status" aria-live="polite">No local voice operation selected.</p>
+                <p id="voice-event-status" class="hint" hidden></p>
+                <details id="voice-plan-details" hidden><summary>Interpretation by passage</summary><ol id="voice-plan-passages"></ol></details>
+                <div id="voice-take-review" class="voice-take-review" hidden>
+                  <label>Saved takes<select id="voice-take-select"></select></label>
+                  <p id="voice-take-info" class="hint"></p>
+                  <audio id="voice-take-preview" controls preload="metadata"></audio>
+                  <div class="local-voice-actions"><button type="button" id="voice-adopt-btn" class="primary" disabled>Use this take</button><span id="voice-audition-status" class="hint">Listen before using this take.</span></div>
+                </div>
               </div>
 
-              <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
-              <div id="presentation-settings-host"></div>
-              <label>Export quality<select id="render-profile"><option value="final">Final — 1080p</option><option value="preview">Quick preview — 540p / 30 fps</option></select></label>
-              <label>Frame rate<select id="render-fps"><option value="30">30 fps — faster export</option><option value="60" selected>60 fps — smoother movement</option></select></label>
-              <button id="render-button" class="primary" disabled>Render final MP4</button>
-            </div>
-          </div>
-          <div id="render-results" class="results" hidden></div>
-        </section>
-      </section>
+              <div class="media-inputs">
+                <div class="action-card">
+                  <h3 class="card-title">Voice-over</h3>
+                  <label class="dropzone">English voice-over<input id="audio-input" type="file" accept="audio/*" /><span id="audio-upload-label">Upload MP3, WAV, M4A…</span></label>
+                  <audio id="audio-preview" controls hidden></audio>
+                </div>
+                <div class="action-card">
+                  <h3 class="card-title">Music <span class="optional">optional</span></h3>
+                  <label class="dropzone">Licensed music<input id="music-input" type="file" accept="audio/*" /><span id="music-upload-label">Upload selected track</span></label>
+                  <audio id="music-preview" controls hidden></audio>
+                  <div class="music-library-box">
+                    <label>Local music library
+                      <select id="music-library-select"><option value="">Loading music folder...</option></select>
+                    </label>
+                    <audio id="music-library-preview" controls hidden></audio>
+                    <button type="button" id="use-library-track" class="secondary-btn" disabled>Use selected track</button>
+                    <p id="music-library-status" class="hint">Choose the local music folder in Settings.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="production-grid">
+                <div class="action-card stack">
+                  <h3 class="card-title">Montage and caption timing</h3>
+                  <div class="field-pair">
+                    <label>Editing quality
+                      <select id="editing-quality">
+                        <option value="draft">Draft — calmer</option>
+                        <option value="balanced">Balanced</option>
+                        <option value="cinematic" selected>Cinematic</option>
+                      </select>
+                    </label>
+                    <label>Narration → montage sync
+                      <select id="edit-sync-mode">
+                        <option value="hybrid" selected>Hybrid (recommended)</option>
+                        <option value="regenerate">Regenerate from voice</option>
+                        <option value="keep_original">Keep original</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p id="edit-sync-hint" class="hint">Preserves the original shot order, zoom and movement, then snaps shot boundaries to the real spoken phrases.</p>
+                  <label class="checkbox"><input id="auto-edit-plan" type="checkbox" disabled /> Regenerate once more at final render</label>
+                  <input id="caption-timing-mode" type="hidden" value="script-timing-v1" />
+                  <label>Local speech model
+                    <select id="speech-model">
+                      <option value="tiny">Tiny (fast preview)</option>
+                      <option value="small" selected>Small (recommended)</option>
+                      <option value="medium">Medium (slower, more accurate)</option>
+                    </select>
+                  </label>
+                  <p class="hint">Faster-Whisper aligns the approved script to the real voice-over. The model downloads on first use.</p>
+                  <button id="captions-button" disabled>Align voice &amp; generate captions</button>
+                </div>
+
+                <div class="action-card stack">
+                  <h3 class="card-title">Captions and export</h3>
+                  <label class="checkbox"><input id="burn-captions" type="checkbox" checked /> Burn captions into MP4</label>
+                  <div id="caption-settings-wrapper" class="caption-settings-box">
+                    <div class="caption-settings-grid">
+                      <label>Position
+                        <select id="caption-position">
+                          <option value="adaptive" selected>Auto</option>
+                          <option value="bottom">Bottom</option>
+                          <option value="middle">Middle</option>
+                          <option value="top">Top</option>
+                        </select>
+                      </label>
+                      <label>Size
+                        <select id="caption-size">
+                          <option value="small">Small</option>
+                          <option value="medium" selected>Medium</option>
+                          <option value="large">Large</option>
+                          <option value="xlarge">Extra large</option>
+                        </select>
+                      </label>
+                      <label>Style
+                        <select id="caption-style">
+                          <option value="cinematic" selected>Outline</option>
+                          <option value="minimal">Minimal</option>
+                          <option value="boxed">Box</option>
+                        </select>
+                      </label>
+                    </div>
+                    <p class="hint">Up to 3 words in portrait or 4 in landscape, at most two fitted lines. Preview and export use the same timing and line breaks.</p>
+                  </div>
+                  <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
+                  <div id="presentation-settings-host"></div>
+                  <div class="field-pair">
+                    <label>Export quality<select id="render-profile"><option value="final">Final 1080p</option><option value="preview">Preview 540p</option></select></label>
+                    <label>Frame rate<select id="render-fps"><option value="30">30 fps (faster)</option><option value="60" selected>60 fps (smoother)</option></select></label>
+                  </div>
+                  <button id="render-button" class="primary" disabled>Render final MP4</button>
+                </div>
+              </div>
+              <div id="render-results" class="results" hidden></div>
+            </section>
+          </section>
+        </div>
+      </div>
     </main>
     <template id="source-template"><article class="source"><a target="_blank" rel="noreferrer"></a><p></p></article></template>
+    <script src="/static/layout.js"></script>
     <script src="/static/editor-drafts.js"></script>
     <script src="/static/evidence.js"></script>
     <script src="/static/story.js"></script>

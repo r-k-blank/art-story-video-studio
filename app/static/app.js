@@ -265,6 +265,8 @@ function hydrateControls(restore = false) {
   for (const input of document.querySelectorAll('#meta-title, #meta-description, #meta-hashtags')) input.disabled = busy;
   const next = $('#next-action');
   if (next) next.textContent = !p ? 'Create a project to begin.' : !hasImage ? 'Next: upload your artwork.' : !hasAnalysis ? 'Next: research and analyze the image.' : !p.package ? 'Next: generate your script.' : !approved ? 'Next: review and save the script and camera plan.' : !hasAudio ? 'Next: upload the voice-over.' : !p.captions ? 'Next: align the voice and review captions.' : 'Ready: preview or export your approved video.';
+  window.StudioLayout?.setProgress(p ? { project: true, research: hasImage && hasAnalysis, script: approved,
+    voice: Boolean(hasAudio && p.captions && p.files?.video), current: !hasImage || !hasAnalysis ? 'research' : !approved ? 'script' : 'voice' } : null);
   updateLocalVoiceControls();
   voiceRevisionsPanel?.refresh();
 }
@@ -660,6 +662,7 @@ function resetToNewProject() {
     if (form.elements.artwork_title) form.elements.artwork_title.value = '';
     if (form.elements.manual_notes) form.elements.manual_notes.value = '';
     if (form.elements.requested_seconds) form.elements.requested_seconds.value = '60';
+    updateDurationHint();
     if (form.elements.format) form.elements.format.value = 'vertical';
     if (form.elements.image_rights_confirmed) form.elements.image_rights_confirmed.checked = false;
 
@@ -726,6 +729,7 @@ function setProject(project, preserveScroll = true) {
   $('#workspace').hidden = false;
   $('#project-panel').open = false;
   $('#project-name').textContent = `${project.artist}${project.artwork_title ? ` — ${project.artwork_title}` : ''}`;
+  $('#project-name').title = `${$('#project-name').textContent} · Project ${project.id.slice(0, 8)}`;
   $('#project-id').textContent = `Project ${project.id.slice(0, 8)}`;
 
   // Sync project data into the step 1 form
@@ -734,12 +738,13 @@ function setProject(project, preserveScroll = true) {
     if (form.elements.artist) form.elements.artist.value = project.artist || '';
     if (form.elements.artwork_title) form.elements.artwork_title.value = project.artwork_title || '';
     if (form.elements.requested_seconds) form.elements.requested_seconds.value = String(project.requested_seconds || 60);
+    updateDurationHint();
     if (form.elements.format) form.elements.format.value = project.format || 'vertical';
     if (form.elements.manual_notes) form.elements.manual_notes.value = project.manual_notes || '';
     if (form.elements.image_rights_confirmed) form.elements.image_rights_confirmed.checked = Boolean(project.image_rights_confirmed);
 
     const submitBtn = $('button[type="submit"]', form);
-    if (submitBtn) submitBtn.textContent = 'Save / Update project settings';
+    if (submitBtn) submitBtn.textContent = 'Save project settings';
   }
 
   const wsDurInput = $('#workspace-duration-input');
@@ -785,7 +790,7 @@ function renderResearch(project) {
   const target = $('#research-results');
   if (!project.research && !project.analysis) { target.hidden = true; return; }
   target.hidden = false;
-  const sourceHtml = (project.research?.sources || []).map((source) => `<article class="source"><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.title)} ↗</a><p>${escapeHtml(source.summary)}</p></article>`).join('') || '<p>No source extract found. Verify facts manually before writing historical claims.</p>';
+  const sourceHtml = (project.research?.sources || []).map((source) => `<article class="source"><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.title)} ↗</a><p class="source-extract" tabindex="0">${escapeHtml(source.summary)}</p></article>`).join('') || '<p>No source extract found. Verify facts manually before writing historical claims.</p>';
   const analysis = project.analysis?.result || {};
   const regions = analysis.regions || [];
   const regionsHtml = regions.length ? `<article class="result-card"><h3>Verified focal regions</h3><p class="hint">Semantic suggestions refined with local saliency, face detection, and format-safe crops.</p><div class="region-list">${regions.map((region) => `<div class="region-item"><strong>${escapeHtml(region.label)}</strong><span>${Math.round(Number(region.confidence || 0) * 100)}% · ${escapeHtml(region.source || '')}</span></div>`).join('')}</div></article>` : '';
@@ -2177,6 +2182,17 @@ function renderPackage(project) {
   target.hidden = false;
 
   const artworkUrl = fileUrl(project.files?.image);
+  // A quote cited by several beats appears once, with every distinct source next to it.
+  const unique = (items) => [...new Set((items || []).map((item) => String(item ?? '').trim()).filter(Boolean))];
+  const sourcesByClaim = new Map();
+  for (const entry of pkg.claim_sources || []) {
+    const claim = String(entry?.claim ?? '').trim(), url = String(entry?.source_url ?? '').trim();
+    if (!claim || !url) continue;
+    sourcesByClaim.set(claim, [...new Set([...(sourcesByClaim.get(claim) || []), url])]);
+  }
+  const claimsUsed = unique([...(pkg.claims_used || []), ...sourcesByClaim.keys()]);
+  const claimsToVerify = unique(pkg.claims_to_verify);
+  const sourceLinks = (claim) => (sourcesByClaim.get(claim) || []).map((url, index, all) => ` <a class="source-link" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${all.length > 1 ? `Source ${index + 1}` : 'Source'}</a>`).join('');
 
   target.innerHTML = `
     <div class="package-grid">
@@ -2184,11 +2200,10 @@ function renderPackage(project) {
         <h3>Timing recommendation</h3>
         <p><strong>${escapeHtml(pkg.recommended_seconds)} seconds.</strong> ${escapeHtml(pkg.duration_rationale || '')}</p>
         <p>${escapeHtml(pkg.word_count)} words generated. Actual final duration follows your voice-over.</p>
-        <h3>Claims used</h3>
-        <ul>${(pkg.claims_used || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
-        ${(pkg.claim_sources || []).map((claim) => `<p>${escapeHtml(claim.claim)} ? <a href="${escapeHtml(claim.source_url)}" target="_blank" rel="noreferrer">Source</a></p>`).join('')}
-        <h3>Claims to verify</h3>
-        <ul>${(pkg.claims_to_verify || []).map((item) => `<li>${escapeHtml(item)}</li>`).join('') || '<li>None listed.</li>'}</ul>
+        <h3>Claims used <span class="count-badge">${claimsUsed.length}</span></h3>
+        <ul class="claim-list">${claimsUsed.map((item) => `<li>${escapeHtml(item)}${sourceLinks(item)}</li>`).join('') || '<li>None listed.</li>'}</ul>
+        <h3>Claims to verify <span class="count-badge">${claimsToVerify.length}</span></h3>
+        <ul class="claim-list">${claimsToVerify.map((item) => `<li>${escapeHtml(item)}</li>`).join('') || '<li>None listed.</li>'}</ul>
       </article>
 
       <article class="result-card">
@@ -2201,19 +2216,19 @@ function renderPackage(project) {
       </article>
     </div>
 
-    <article class="result-card" style="margin-top:16px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <h3 style="margin:0;">Review and approve the script</h3>
-        <span id="target-duration-badge" style="background:#e0f2fe; color:#0369a1; padding:4px 10px; border-radius:12px; font-weight:600; font-size:0.85rem;">⏱️ Target Video: ${escapeHtml(project.requested_seconds || 60)}s</span>
+    <article class="result-card script-review">
+      <div class="card-heading">
+        <h3>Review and approve the script</h3>
+        <span id="target-duration-badge" class="tag">Target video: ${escapeHtml(project.requested_seconds || 60)}s</span>
       </div>
-      <textarea id="script-editor" class="script-editor" style="margin-top:10px;">${escapeHtml(pkg.script || '')}</textarea>
+      <textarea id="script-editor" class="script-editor">${escapeHtml(pkg.script || '')}</textarea>
 
-      <div id="script-pacing-bar" style="margin-top:8px; padding:10px 14px; background:rgba(0,0,0,0.03); border-radius:8px; border:1px solid rgba(0,0,0,0.08); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:0.88rem;">
+      <div id="script-pacing-bar" class="pacing-bar">
         <div>
-          <strong>Script length:</strong> <span id="script-word-count" style="font-weight:700;">0</span> words
-          (<span id="script-estimated-sec" style="font-weight:700;">0.0</span>s estimated spoken reading time)
+          <strong>Script length:</strong> <span id="script-word-count">0</span> words
+          (<span id="script-estimated-sec">0.0</span>s estimated spoken reading time)
         </div>
-        <div id="script-pacing-status" style="font-weight:600;"></div>
+        <div id="script-pacing-status"></div>
       </div>
 
       ${pkg.source_review_required ? `<label class="checkbox quality-warning"><input id="claims-reviewed" type="checkbox" ${pkg.sources_reviewed ? 'checked' : ''} /> I reviewed the factual claims against the linked sources and approve them.</label>` : ''}
@@ -2521,14 +2536,14 @@ function renderPackage(project) {
 
       if (statusEl) {
         const diff = Math.abs(estSecNum - targetDuration);
-        const label = isAudioUploaded ? '🎙️ Voice Audio Duration' : '⏱️ Target Video Duration';
-
+        const label = isAudioUploaded ? 'voice duration' : 'target duration';
+        // Words per second must match the estimate above (2.5 words/s).
         if (diff <= 3) {
-          statusEl.innerHTML = `<span style="color:#16a34a;">✓ ${label}: ${targetDuration.toFixed(1)}s (Script est: ${estSec}s) — Perfect timing sync!</span>`;
+          statusEl.innerHTML = `<span class="pacing-ok">Matches the ${label}: ${targetDuration.toFixed(1)}s (script est. ${estSec}s).</span>`;
         } else if (estSecNum > targetDuration) {
-          statusEl.innerHTML = `<span style="color:#d97706;">⚠️ Script is longer than ${label} (${estSec}s vs ${targetDuration.toFixed(1)}s). Consider trimming ~${Math.round((estSecNum - targetDuration) * 2.2)} words.</span>`;
+          statusEl.innerHTML = `<span class="pacing-warn">Longer than the ${label} (${estSec}s vs ${targetDuration.toFixed(1)}s). Trim about ${Math.round((estSecNum - targetDuration) * 2.5)} words.</span>`;
         } else {
-          statusEl.innerHTML = `<span style="color:#0284c7;">ℹ️ Script is concise (${estSec}s vs ${targetDuration.toFixed(1)}s target). Add ~${Math.round((targetDuration - estSecNum) * 2.2)} words for full length.</span>`;
+          statusEl.innerHTML = `<span class="pacing-info">Shorter than the ${label} (${estSec}s vs ${targetDuration.toFixed(1)}s). Add about ${Math.round((targetDuration - estSecNum) * 2.5)} words for full length.</span>`;
         }
       }
     };
@@ -2772,12 +2787,12 @@ $('#project-form').addEventListener('submit', async (event) => {
         body: JSON.stringify(payload)
       })));
       notify('Project settings updated.', 'success');
-      $('#workspace').scrollIntoView({ behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     } catch (_) {}
   }
 
-  try { setProject(await withBusy(button, 'Creating…', () => api('/api/projects', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))); notify('Project created. Upload the artwork image to continue.', 'success'); $('#workspace').scrollIntoView({behavior:'smooth'}); } catch (_) {}
+  try { setProject(await withBusy(button, 'Creating…', () => api('/api/projects', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))); notify('Project created. Upload the artwork image to continue.', 'success'); window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
 });
 
 $('#image-input').addEventListener('change', (event) => upload('image', event.currentTarget));
@@ -2923,8 +2938,7 @@ function renderRecentProjects(projects) {
     details.append(name, status);
 
     const actions = document.createElement('div');
-    actions.style.display = 'flex';
-    actions.style.gap = '8px';
+    actions.className = 'button-row';
 
     const resume = document.createElement('button');
     resume.type = 'button'; resume.textContent = 'Resume';
@@ -2932,12 +2946,12 @@ function renderRecentProjects(projects) {
     resume.addEventListener('click', async () => {
       try {
         setProject(await withBusy(resume, 'Opening…', () => openProject(project.id)));
-        $('#workspace').scrollIntoView({behavior:'smooth'});
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (_) {}
     });
 
     const del = document.createElement('button');
-    del.type = 'button'; del.textContent = '🗑️ Delete';
+    del.type = 'button'; del.textContent = 'Delete';
     del.className = 'danger-btn';
     del.addEventListener('click', async () => {
       const projName = `${project.artist}${project.artwork_title ? ' — ' + project.artwork_title : ''}`;
@@ -3084,16 +3098,20 @@ async function initApiKeyControls() {
   });
 }
 
-function initDurationControls() {
+/** Word target hint and selected duration preset; reading the form never marks it edited. */
+function updateDurationHint() {
   const secInput = $('#requested-seconds-input');
   const hint = $('#target-words-hint');
+  if (!secInput || !hint) return;
+  const val = Math.max(5, Math.min(600, parseInt(secInput.value, 10) || 60));
+  const targetWords = Math.round(val * 2.5);
+  hint.textContent = `Target narration: ~${targetWords} words for ${val}s (~2.5 words/sec, measured on real voice-overs).`;
+  document.querySelectorAll('.preset-btn').forEach((btn) => btn.setAttribute('aria-pressed', String(Number(btn.dataset.sec) === val)));
+}
 
-  const updateHint = () => {
-    if (!secInput || !hint) return;
-    const val = Math.max(5, Math.min(600, parseInt(secInput.value, 10) || 60));
-    const targetWords = Math.round(val * 2.5);
-    hint.textContent = `🎯 Target narration speed: ~${targetWords} words for ${val}s video (~2.5 words/sec, measured on real voice-overs).`;
-  };
+function initDurationControls() {
+  const secInput = $('#requested-seconds-input');
+  const updateHint = updateDurationHint;
 
   if (secInput) {
     secInput.addEventListener('input', updateHint);

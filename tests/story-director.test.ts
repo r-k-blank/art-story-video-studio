@@ -310,6 +310,27 @@ test("a blocked draft is rewritten once with the rejected statements, and the re
     assert.deepEqual(saved.story.verification.issues, []); assert.equal(queue.length, 0);
   } finally { await fixture.close(); }
 });
+test("a quote cited by several beats is saved once for review, with one source entry", async () => {
+  let queue: any[] = [];
+  const fixture = await storyServer(async options => {
+    const next = queue.shift(); assert.ok(next, "Unexpected unbounded AI call"); assert.equal(options.validator(next), true);
+    return { text: JSON.stringify(next), provider: "synthetic-fixture", model: "fixture" };
+  });
+  try {
+    const source = quotableSources(buildEvidencePack(fixture.state.project))[0];
+    const quoted = structuredClone(fixture.value);
+    for (const beat of quoted.beats) beat.source_refs = [{ source_id: source.source_id, quote: "A studio scene painted in 1785" }];
+    queue = [fixture.brief]; assert.equal((await fixture.post("brief")).status, 200);
+    queue = [quoted, { issues: [] }, PUBLISHING];
+    const response = await fixture.post("script"); assert.equal(response.status, 200, (await response.json()).detail);
+    const saved = fixture.state.project.package;
+    const count = (items: string[], text: string) => items.filter(item => item.includes(text)).length;
+    assert.equal(count(saved.claims_used, "A studio scene painted in 1785"), 1, "four beats cite the quote; it is listed once");
+    assert.equal(saved.claim_sources.filter((entry: any) => entry.claim === "A studio scene painted in 1785").length, 1);
+    assert.equal(count(saved.claims_to_verify, "A studio scene painted in 1785"), 1);
+    assert.equal(new Set(saved.claims_used).size, saved.claims_used.length);
+  } finally { await fixture.close(); }
+});
 test("a failed publishing request keeps the verified story with an honest provisional copy", async () => {
   let queue: any[] = [];
   const fixture = await storyServer(async options => {
