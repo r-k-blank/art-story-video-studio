@@ -80,7 +80,7 @@ export function directorIssues(value: any, duration: number, regionIds: string[]
 export function storyBeatInstructions(beats: { role: string; start: number; end: number; region_id: string }[]): string {
   if (!Array.isArray(beats) || !beats.length) return "";
   return `STORY PASSAGES (from the approved story; times follow the real voice): ${JSON.stringify(beats)}
-Keep each passage's region visible while it is spoken, alone or framed together with its neighbours. The first shot opens on the hook passage's region at 0.0 s. Give the payoff passage a held framing that includes its region. You may add shots inside a long passage for rhythm, but do not leave its subject before it ends.`;
+Keep each passage's region visible while it is spoken, alone or framed together with its neighbours. The first shot opens on the hook passage's region at 0.0 s. Mark the turn passage with a decisive change as it begins (a hard_cut or a clear push to its region). Give the payoff passage a held framing that includes its region. You may add shots inside a long passage for rhythm, but do not leave its subject before it ends.`;
 }
 
 type ImageSize = { width?: unknown; height?: unknown } | null | undefined;

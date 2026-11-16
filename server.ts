@@ -35,6 +35,7 @@ import { inspectPresentationAssets, registerPresentationApi } from "./presentati
 import { cameraPacing, cameraBudget, directorInstructions, directorIssues, normalizeDirectorTiming, storyBeatInstructions, fullViewShare, regionFullViewShare, resolutionZoomLimit } from "./camera-director.js";
 import { effectBudget, effectDirectionInstructions, effectDirectionIssues, effectDirectionSchema, montageSchema, effectReviewSchema, effectReviewInstructions } from "./effects-director.js";
 import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions } from "./region-matching.js";
+import { collectWikipediaResearch } from "./research-sources.js";
 
 const execFileAsync = execute;
 
@@ -97,11 +98,6 @@ function resolveMusicLibraryFile(relativePath: string): string {
     throw err;
   }
   return resolved;
-}
-
-function cleanWikipediaText(text: string): string {
-  if (!text) return "";
-  return text.replace(/\[(?:\d+(?:[?, -]\d+)*|citation needed|note [^\]]+)\]/gi, "").replace(/\s+/g, " ").trim();
 }
 
 // Helper: Call Gemini API with retries and model fallbacks for 503 high demand & 429 quota errors
@@ -1019,75 +1015,26 @@ function preservedEditingReport(beats: any[], mode: "hybrid" | "keep_original"):
   };
 }
 
-// Wikipedia research collector
-async function collectResearch(artist: string, artworkTitle: string) {
-  const queries = [artist];
-  if (artworkTitle && artworkTitle.trim()) {
-    queries.push(`"${artworkTitle.trim()}" ${artist}`);
-  }
-
-  const sources: any[] = [];
-  const errors: string[] = [];
-  const candidates: any[] = [];
-
-  for (const query of queries) {
-    try {
-      const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=5&format=json`;
-      const searchRes = await fetch(searchUrl, {
-        signal: AbortSignal.timeout(15000),
-        headers: { "User-Agent": "ArtStoryVideoStudio/1.0 (local educational art-video workflow)" },
-      });
-      if (!searchRes.ok) {
-        errors.push(`Could not search Wikipedia for '${query}'`);
-        continue;
-      }
-      const searchData = await searchRes.json();
-      const results = searchData?.query?.search || [];
-      if (results.length === 0) {
-        errors.push(`No English Wikipedia result for: ${query}`);
-        continue;
-      }
-
-      candidates.push(...results.map((result: any) => ({ title: result.title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(result.title.replace(/ /g, "_"))}`, query })));
-      const pageTitle = results[0].title;
-      const extractUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts|info&inprop=url&exintro=1&explaintext=1&titles=${encodeURIComponent(pageTitle)}&format=json`;
-      const extractRes = await fetch(extractUrl, {
-        signal: AbortSignal.timeout(15000),
-        headers: { "User-Agent": "ArtStoryVideoStudio/1.0 (local educational art-video workflow)" },
-      });
-      if (!extractRes.ok) continue;
-      const extractData = await extractRes.json();
-      const pages = extractData?.query?.pages || {};
-      const page = Object.values(pages)[0] as any;
-      const summary = cleanWikipediaText((page?.extract || "").replace(/\s+/g, " ").trim());
-      if (!summary) continue;
-
-      sources.push({
-        title: page?.title || pageTitle,
-        url: page?.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`,
-        summary: summary.slice(0, 5000),
-        query,
-      });
-    } catch (err: any) {
-      errors.push(`Could not reach Wikipedia for '${query}': ${err.message}`);
+// Wikipedia research collector. The article about the artwork is chosen by its
+// content (an artwork naming the artist), never by search rank alone, and keeps
+// its description sections so the narration can tell the depicted story.
+const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
+async function wikipediaQuery(params: Record<string, string>): Promise<any> {
+  const url = `${WIKIPEDIA_API}?${new URLSearchParams({ format: "json", ...params })}`;
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "User-Agent": "ArtStoryVideoStudio/1.0 (local educational art-video workflow)" } });
+    if (response.ok) return response.json();
+    // Rate limits and brief outages get one polite retry, honouring Retry-After up to 5 s.
+    if (attempt === 0 && [429, 503].includes(response.status)) {
+      const wait = Math.min(5, Math.max(1, Number(response.headers.get("retry-after")) || 2));
+      await new Promise(resolve => setTimeout(resolve, wait * 1000));
+      continue;
     }
+    throw new Error(`HTTP ${response.status}`);
   }
-
-  // Deduplicate sources by URL
-  const uniqueSourcesMap = new Map();
-  for (const src of sources) {
-    if (!uniqueSourcesMap.has(src.url)) uniqueSourcesMap.set(src.url, src);
-  }
-
-  return {
-    provider: "English Wikipedia / Wikimedia",
-    method: "Search + introductory extracts; review every claim before publishing.",
-    sources: Array.from(uniqueSourcesMap.values()),
-    errors,
-    candidates,
-    search_urls: queries.map((q) => `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`),
-  };
 }
+
+const collectResearch = (artist: string, artworkTitle: string) => collectWikipediaResearch(artist, artworkTitle, wikipediaQuery);
 
 // Multer storage setup
 const uploadStorage = multer.diskStorage({
@@ -1966,7 +1913,7 @@ STRICT NARRATIVE & TIMING RULES:
 3. FOCUS ON SPECIFIC SUBJECTS, STORY, AND CONCRETE VISUAL DETAILS:
    - Identify characters or historical context ONLY when a supplied source supports them. An image alone cannot establish identity, date or intent.
    - Describe SPECIFIC objects, clothing items, actions, background details, lighting, and symbolism present in the artwork analysis and research summary.
-   - Story arc: the first sentence is the hook; give a first concrete discovery within the next sentence or two; develop two to four details that build on each other, bringing in the most surprising sourced fact tied to something visible; end by answering the opening question with one memorable line that sends the eye back to the opening detail. Frame interpretations as readings, without claiming certain artist intention.
+   - Story arc: the first sentence is the hook; give a first concrete discovery within the next sentence or two; develop two to four details that build on each other, each answering the previous small question and leaving a new one; at about two thirds, add a turn: the most surprising sourced fact or detail that changes how the scene reads; end by answering the opening question in one plain sentence, stating the painting's main idea (sourced, or framed as a reading), and one short line that sends the eye back to the opening detail so the video can loop. No closing disclaimer, no summary, no repeated line. Frame interpretations as readings, without claiming certain artist intention.
    - Calls to action: none (no follow, subscribe, like or comment) unless the user notes ask for one.
    - ${HOOK_CRAFT.replace(/\n/g, "\n     ")}
    - SPOKEN STYLE:

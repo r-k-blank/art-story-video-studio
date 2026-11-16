@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVIDENCE_RULES, SPOKEN_STYLE, editorialNotesBlock, hookTextIssues, narrationIssues, narrationWordTarget, notesAllowCallToAction, recentEpisodesBlock, sentences } from "../content-prompts.js";
+import { EVIDENCE_RULES, SPOKEN_STYLE, editorialNotesBlock, endingIssues, hookTextIssues, narrationIssues, narrationWordTarget, notesAllowCallToAction, recentEpisodesBlock, sentences } from "../content-prompts.js";
 
 test("the word target matches the measured voice pace", () => {
   assert.deepEqual(narrationWordTarget(60), { target: 150, minimum: 120, maximum: 174 });
@@ -32,6 +32,23 @@ test("the writer may not gloss source terms from general knowledge, which the fa
   assert.doesNotMatch(SPOKEN_STYLE, /explain it in the same sentence/);
   assert.match(SPOKEN_STYLE, /never define it from general knowledge/);
   assert.match(EVIDENCE_RULES, /no definitions of terms, no added labels or qualifiers/);
+});
+
+test("real weak endings are caught: a repeated line and a closing disclaimer", () => {
+  // The Repin draft restated its context line as the answer.
+  const repin = "The man at the doorway has returned from exile. Why does his family react around him? His dark coat stands out against the doorway. "
+    + "The painting depicts the return of a narodnik from exile and his family's reaction. That makes the doorway more than a passage into the room. "
+    + "The man is a narodnik returning from exile; his family reacts to his arrival. Their attention leads back to his hand, still holding the cap.";
+  assert.ok(endingIssues(repin).some(issue => /repeats an earlier line/.test(issue)));
+  // The Fedotov draft ended on what the lace does not prove.
+  const fedotov = "A scrap of lace lies at the hem of the white gown. What does it tell us about this fitting? The woman gathers the gown at the waist. Watchers fill the room.";
+  const payoff = "The lace does not prove what happened. But beside the gathered fabric, it changes the scene into something still underway.";
+  assert.ok(endingIssues(`${fedotov} ${payoff}`, payoff).some(issue => /closing disclaimer/.test(issue)));
+  // A plain answer, the idea and a loop line pass.
+  const strong = "The man at the doorway has returned from exile. His family has not decided how to receive him. The maid still holds the door. The mother rises first. "
+    + "Repin paints a homecoming as a question the whole room must answer. Look at the doorway again.";
+  assert.deepEqual(endingIssues(strong), []);
+  assert.deepEqual(endingIssues("Too short. To judge."), [], "very short texts are left to other checks");
 });
 
 test("a hook must work as one short spoken line", () => {

@@ -790,7 +790,8 @@ function renderResearch(project) {
   const target = $('#research-results');
   if (!project.research && !project.analysis) { target.hidden = true; return; }
   target.hidden = false;
-  const sourceHtml = (project.research?.sources || []).map((source) => `<article class="source"><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.title)} ↗</a><p class="source-extract" tabindex="0">${escapeHtml(source.summary)}</p></article>`).join('') || '<p>No source extract found. Verify facts manually before writing historical claims.</p>';
+  const researchWarnings = (Array.isArray(project.research?.warnings) ? project.research.warnings : []).map((warning) => `<p class="quality-warning">${escapeHtml(warning)}</p>`).join('');
+  const sourceHtml = researchWarnings + ((project.research?.sources || []).map((source) => `<article class="source"><a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.title)} ↗</a>${source.role === 'artwork' ? ' <span class="tag">About this artwork</span>' : ''}<p class="source-extract" tabindex="0">${escapeHtml(source.summary)}</p></article>`).join('') || '<p>No source extract found. Verify facts manually before writing historical claims.</p>');
   const analysis = project.analysis?.result || {};
   const regions = analysis.regions || [];
   const regionsHtml = regions.length ? `<article class="result-card"><h3>Verified focal regions</h3><p class="hint">Semantic suggestions refined with local saliency, face detection, and format-safe crops.</p><div class="region-list">${regions.map((region) => `<div class="region-item"><strong>${escapeHtml(region.label)}</strong><span>${Math.round(Number(region.confidence || 0) * 100)}% · ${escapeHtml(region.source || '')}</span></div>`).join('')}</div></article>` : '';

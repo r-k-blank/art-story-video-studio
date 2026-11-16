@@ -124,24 +124,43 @@ function narrative() {
   const fixture = setup(), parts = [fixture.brief.hooks[0].text,
     "The brush points across the scene and gives your eye a specific place to begin.",
     "Now follow the line of the hand toward the empty space beside the table, where the light gathers.",
+    "Yet the brush never touches the canvas, and that changes how we read the whole scene.",
     "That small gesture joins the figure to the tools, and the detail becomes a way into the whole composition. Look at the hand again."];
   const value: any = { title: "Follow the painted hand", script: parts.join(" "), beats: parts.map((excerpt, i) => ({ excerpt,
-    role: ["hook", "reward", "detail", "payoff"][i], region_id: "detail", claim_ids: [fixture.claim] })) };
+    role: ["hook", "reward", "detail", "turn", "payoff"][i], region_id: "detail", claim_ids: [fixture.claim] })) };
   return { ...fixture, value };
 }
 test("a concise script needs an early reward, evidence on every beat and a payoff", () => {
   const { value, pack, brief } = narrative(); assert.deepEqual(narrativeIssues(value, pack, brief.hooks[0], 30), []);
   value.beats[1].role = "context"; assert.ok(narrativeIssues(value, pack, brief.hooks[0], 30).length);
 });
+test("the story keeps the viewer with one turn in its second half", () => {
+  const { value, pack, brief } = narrative();
+  const without = structuredClone(value); without.beats[3].role = "detail";
+  assert.ok(narrativeIssues(without, pack, brief.hooks[0], 30).some(issue => /exactly one beat with role "turn"/.test(issue)));
+  const twice = structuredClone(value); twice.beats[2].role = "turn";
+  assert.ok(narrativeIssues(twice, pack, brief.hooks[0], 30).some(issue => /exactly one beat with role "turn"/.test(issue)));
+  // A turn spoken in the first 40% of the words is only another detail.
+  const early = structuredClone(value);
+  early.beats = [value.beats[0], value.beats[1], value.beats[3], value.beats[2], value.beats[4]];
+  early.script = early.beats.map((beat: any) => beat.excerpt).join(" ");
+  assert.ok(narrativeIssues(early, pack, brief.hooks[0], 30).some(issue => /after at least 40% of the narration/.test(issue)));
+});
+test("the ending answers instead of disclaiming or repeating an earlier line", () => {
+  const { pack, brief } = narrative();
+  const ending = (payoff: string) => { const { value } = narrative(); value.beats[4].excerpt = payoff; value.script = value.beats.map((beat: any) => beat.excerpt).join(" "); return narrativeIssues(value, pack, brief.hooks[0], 30); };
+  assert.ok(ending("The brush does not prove what the painter intended. Look at the hand again, and decide for yourself what it holds back.").some(issue => /closing disclaimer/.test(issue)));
+  assert.ok(ending("The hand points across the scene and gives your eye a specific place to begin. Look at the hand again and see the whole room change.").some(issue => /repeats an earlier line/.test(issue)));
+});
 test("the word target follows the measured voice pace instead of producing short videos", () => {
   const { value, pack, brief } = narrative();
-  // 67 words fit 30 seconds; the same script is far too short for 45 seconds.
+  // 83 words fit 30 seconds; the same script is far too short for 45 seconds.
   assert.deepEqual(narrativeIssues(value, pack, brief.hooks[0], 30), []);
-  assert.ok(narrativeIssues(value, pack, brief.hooks[0], 45).some(issue => /has 67 words; write 90–131 \(about 113\)/.test(issue)));
+  assert.ok(narrativeIssues(value, pack, brief.hooks[0], 45).some(issue => /has 83 words; write 90–131 \(about 113\)/.test(issue)));
 });
 test("narration is checked for production words, voice-unfriendly symbols, long sentences and unrequested calls to action", () => {
   const { pack, brief } = narrative();
-  const variant = (payoff: string) => { const { value } = narrative(); value.beats[3].excerpt = payoff; value.script = value.beats.map((beat: any) => beat.excerpt).join(" "); return value; };
+  const variant = (payoff: string) => { const { value } = narrative(); value.beats[4].excerpt = payoff; value.script = value.beats.map((beat: any) => beat.excerpt).join(" "); return value; };
   const cases: [string, RegExp][] = [
     ["The reward is a gesture that joins the figure to the tools, and the detail becomes a way into the composition.", /production words/],
     ["That small gesture (painted from 1784–1785) joins the figure to the tools, so the detail opens the whole composition.", /parentheses|ranges/],
@@ -181,7 +200,9 @@ test("prompts carry the craft rules, the editor's notes, recent episodes and quo
   for (const expected of [/three different ones/, /historical_context/, /6 to 14 words/, /Keep a warm tone/, /Two legs vanish into the sea/, /word for word/, new RegExp(source.source_id)]) assert.match(hooks, expected);
   assert.doesNotMatch(briefPrompt(pack, { ...p, manual_notes: "" }), /EDITORIAL NOTES|RECENT EPISODES/);
   const script = narrativePrompt(pack, { ...p, story: { brief } }, brief.hooks[0], 30);
-  for (const expected of [/about 75 words \(between 60 and 87\)/, /2\.5 words per second/, /sends the eye back to the opening detail/, /no parentheses/, /What redirects our attention/, /Keep a warm tone/]) assert.match(script, expected);
+  for (const expected of [/about 75 words \(between 60 and 87\)/, /2\.5 words per second/, /sends the eye back to the opening image/, /role "turn"/, /main idea/, /no disclaimer/,
+    /no parentheses/, /What redirects our attention/, /Keep a warm tone/]) assert.match(script, expected);
+  assert.match(hooks, /never the story itself/); assert.match(hooks, /insight: the painting's main idea/);
   const { value } = narrative();
   assert.match(verificationPrompt(pack, brief.hooks[0], value), /Do not report plain descriptions of what is visible/);
   const copy = publishingPrompt(pack, { ...p, artist: "Ilya Repin", story: { brief } }, brief.hooks[0], value, recent);

@@ -81,9 +81,37 @@ export function sentences(text: string): string[] {
 }
 const wordCount = (text: string) => String(text || "").trim().split(/\s+/).filter(Boolean).length;
 
-/** Mechanical faults in spoken narration. Each message is phrased for the model's correction. */
-export function narrationIssues(script: string, options: { allowCallToAction?: boolean } = {}): string[] {
+// A closing disclaimer leaves the viewer without an answer.
+const ENDING_DISCLAIMER = /\b(does not prove|doesn'?t prove|cannot (tell|say|prove)|can'?t (tell|say|prove)|we (may|will|can) never know|no one (really )?knows|nobody knows|it is (still )?unclear|remains? (a )?mystery|is left to (our|your) imagination)\b/i;
+const FUNCTION_WORDS = new Set(["the", "and", "but", "his", "her", "its", "their", "this", "that", "these", "those", "with", "from", "into", "onto",
+  "for", "are", "was", "were", "has", "had", "have", "not", "who", "what", "when", "where", "which", "while", "still", "just", "now", "here", "there", "they", "she", "him", "them"]);
+/** Content words, lightly stemmed so "returning" matches "return" and "reacts" matches "reaction". */
+function contentWords(text: string): Set<string> {
+  const raw = String(text || "").toLowerCase().replace(/[’']s\b/g, "").match(/[a-z]{3,}/g) || [];
+  return new Set(raw.filter(word => !FUNCTION_WORDS.has(word)).map(word => word.length > 4 ? word.replace(/(ions?|ing|ed|s)$/, "") : word));
+}
+/** The ending must say something: no closing disclaimer and no restated earlier
+ * line. `ending` is the payoff passage when known; otherwise the last three sentences. */
+export function endingIssues(script: string, ending?: string): string[] {
+  const all = sentences(script);
+  if (all.length < 4) return [];
+  const closing = ending?.trim() ? sentences(ending) : all.slice(-3);
+  const closingStart = ending?.trim() ? Math.max(0, script.lastIndexOf(ending.trim())) : script.length - all.slice(-3).join(" ").length;
+  const earlier = sentences(script.slice(0, closingStart));
   const issues: string[] = [];
+  if (closing.some(sentence => ENDING_DISCLAIMER.test(sentence))) issues.push("End on what the evidence shows and what the painting means; a closing disclaimer such as \"does not prove\" or \"we may never know\" is not an ending.");
+  for (const sentence of closing) {
+    const words = contentWords(sentence);
+    if (words.size < 4) continue;
+    const repeated = earlier.find(previous => { const prior = contentWords(previous); return [...words].filter(word => prior.has(word)).length / words.size >= .7; });
+    if (repeated) { issues.push(`The ending repeats an earlier line ("${sentence.slice(0, 90)}"). Replace it with the painting's main idea or a short line that sends the eye back to the opening image.`); break; }
+  }
+  return issues;
+}
+
+/** Mechanical faults in spoken narration. Each message is phrased for the model's correction. */
+export function narrationIssues(script: string, options: { allowCallToAction?: boolean; ending?: string } = {}): string[] {
+  const issues: string[] = [...endingIssues(script, options.ending)];
   if (GENERIC_OPENING.test(script)) issues.push("Open with the concrete hook, not a generic phrase such as \"Did you know\", \"Have you ever\", \"In this video\" or \"Let's\".");
   if (CLICKBAIT.test(script)) issues.push("Remove clickbait wording such as \"you won't believe\" or \"shocking\".");
   if (!options.allowCallToAction && CALL_TO_ACTION.test(script)) issues.push("Remove the call to action (follow, subscribe, like, comment); the editorial notes do not ask for one.");

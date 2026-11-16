@@ -16,14 +16,15 @@ API-ul Studio poate pregăti un plan pentru scenariul salvat și aprobat, trimit
 
 **Interpretarea implicită este cea nativă MyVoice:** presetul calm IndexTTS, ritm 1,00× și pauză de 200 ms între pasaje, fără accente emoționale adăugate. Accentele („Restrained accents”, „Clear accents”) se aleg explicit în **Voice style & listening comparison** și urmează pasajele poveștii; aceeași regulă se aplică și rulărilor automate AutoDraft, care păstrează interpretarea calmă. Dacă ai rescris manual scenariul, interpretarea calmă rămâne disponibilă; accentele cer o poveste regenerată pentru textul curent.
 
-**Versiunea desktop 1.2.5:** pentru produsul „Art Story Video Studio 1.2”, conține:
+**Versiunea desktop 1.2.6:** pentru produsul „Art Story Video Studio 1.2”, conține:
 - corecțiile auditului din 14 noiembrie 2026;
 - prompturile de conținut din 15 noiembrie 2026 (hook-uri, scenariu, titlu, descriere, hashtaguri și cameră);
 - reparația verificării editoriale: termenii din surse nu mai sunt definiți din cunoștințe generale, iar un draft respins este rescris automat o dată înainte de eroare;
 - camera condusă de narațiune: subiectul numit apare în cadru, regizorul AI cunoaște limita reală de zoom și partea vizibilă a tabloului, fără tăieturi între încadrări identice și fără dus-întors pe același subiect;
-- interfața compactă: bară de sus cu Settings ca panou suprapus, navigare pe pași cu bife, bara proiectului pe un rând, pasul 4 reorganizat și afirmațiile afișate o singură dată.
+- interfața compactă: bară de sus cu Settings ca panou suprapus, navigare pe pași cu bife, bara proiectului pe un rând, pasul 4 reorganizat și afirmațiile afișate o singură dată;
+- cercetarea găsește articolul Wikipedia despre tablou și păstrează descrierea scenei, iar scenariul are o întorsătură și un final cu răspuns, ideea principală și buclă spre primul cadru.
 
-Installerul actualizează o instalare 1.2.0–1.2.4 existentă, iar instalările 1.0 și 1.1 rămân separate pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent. Installerele anterioare rămân disponibile în `build/downloads`.
+Installerul actualizează o instalare 1.2.0–1.2.5 existentă, iar instalările 1.0 și 1.1 rămân separate pe calculator. Proiectele și setările folosesc în continuare directorul de date Studio existent. Installerele anterioare rămân disponibile în `build/downloads`.
 
 ## Acoperirea audio și verificarea camerei
 
@@ -49,6 +50,10 @@ Verificările automate resping descrierile care încep cu „Discover” sau „
 **Prepare three hooks** caută întâi unghiul cel mai puternic al tabloului, apoi scrie trei hook-uri din familii diferite: context istoric, detaliu, relație, contrast sau provocare pentru privitor. Fiecare hook vine cu primul cadru și cu scoruri de la 1 la 5 pentru specificitate, curiozitate, dovezi și răspuns. Prima propoziție trebuie să funcționeze singură în circa trei secunde; formulele generice („Did you know”, „In this video”) și clickbait-ul sunt trimise înapoi la corectare.
 
 **De unde vin faptele:** din afirmațiile verificate sau din citate exacte ale extraselor de surse (Wikipedia, muzeu, sursele tale). Citatele sunt comparate local cuvânt cu cuvânt și apar la „Claims to verify” înainte de aprobare. Un termen din surse (de exemplu „narodnik”) se explică numai cu ce spun sursele, nu din cunoștințe generale.
+
+**Cercetarea găsește articolul despre tablou:** dintre rezultatele Wikipedia este ales articolul care se prezintă, în primele rânduri, ca o operă de artă și îl numește pe artist. Rangul în căutare nu mai decide; paginile de tip „1851 in Russia” sau listele sunt excluse. Un titlu tradus diferit (de exemplu „Inspecting a Bride in a Merchant's House” pentru „Major's marriage proposal”) este găsit prin căutarea exactă în textul articolului. Din articol se păstrează identificarea, apoi secțiunile care descriu scena și sensul ei (Description, Plot, Composition, Characters, Interpretation), apoi restul introducerii și istoria; studiile, reproducerile și bibliografia sunt lăsate deoparte. Dacă nu există un articol despre acest tablou, aplicația o spune lângă surse, iar scriitorul primește avertismentul până când adaugi o sursă proprie.
+
+**Structura scenariului (fluxul de poveste):** hook → prima descoperire în circa 8 secunde → pași care răspund fiecare la întrebarea lăsată de cel dinainte și deschid una nouă → o singură **întorsătură** („turn”) în a doua jumătate, faptul care schimbă felul în care citești scena → **finalul**: răspunsul la întrebare într-o propoziție simplă, ideea principală a tabloului și o frază scurtă care trimite privirea înapoi la primul cadru, pentru buclă. Întrebarea centrală privește oamenii și ce se întâmplă între ei, nu un obiect izolat. Verificări locale resping finalurile care se încheie cu un disclaimer („does not prove”, „we may never know”) sau care repetă o frază anterioară. În camera poveștii, întorsătura începe cu o tăietură spre dovada ei când schimbă subiectul.
 
 **Verificarea editorială:** o cerere separată compară scenariul nou cu dovezile. Dacă găsește afirmații nesusținute, scenariul este rescris automat o singură dată, primind acele observații, iar varianta nouă este verificată din nou. Eroarea apare numai dacă și varianta rescrisă este respinsă; scenariul salvat rămâne neschimbat. Revizuirea adaugă două cereri AI, care pot fi taxate de furnizorul cloud.
 
@@ -120,7 +125,7 @@ Interfața Tauri, proiectele, analiza geometrică, sincronizarea vocii și randa
 
 Installerul nativ este produs în:
 
-`build/downloads/Art Story Video Studio 1.2_1.2.5_x64-setup.exe`
+`build/downloads/Art Story Video Studio 1.2_1.2.6_x64-setup.exe`
 
 După instalare, aplicația pornește într-o fereastră proprie, lansează backend-ul local și îl oprește automat la ieșire. `run-desktop.cmd` rămâne disponibil doar ca launcher de dezvoltare/fallback.
 

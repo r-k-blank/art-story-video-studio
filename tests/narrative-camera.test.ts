@@ -90,6 +90,25 @@ test("inside a long passage, words that name another subject outside the frame t
   assert.ok(held.every(shot => shot.subject_source !== "spoken words"), "attention on the man does not pull out to the pair");
 });
 
+test("the turn cuts to its evidence when it changes the subject, and flows when it stays", () => {
+  const turned = timeline([
+    { role: "hook", region_id: "doorway", text: "Nobody in this room expected the man in the doorway." },
+    { role: "reward", region_id: "doorway", text: "He still wears his travelling coat." },
+    { role: "turn", region_id: "children", text: "But the children have already understood who he is." },
+    { role: "payoff", region_id: "doorway", text: "He has come home, and the room must decide how to receive him." },
+  ]);
+  const shots = alignNarrativeCamera(turned.beats, turned.words, regions, turned.duration, "vertical", "calm");
+  const turn = shots.find(shot => shot.narrative_role === "turn");
+  assert.equal(turn.transition, "hard_cut"); assert.equal(turn.edit_instruction, "slow_push"); assert.equal(turn.region_id, "children");
+  assert.ok(shots.filter(shot => shot.narrative_role !== "turn").every(shot => shot.transition === "continuous"));
+  const same = timeline([
+    { role: "hook", region_id: "doorway", text: "Nobody in this room expected the man in the doorway." },
+    { role: "turn", region_id: "doorway", text: "He has been away for years." },
+    { role: "payoff", region_id: "children", text: "The children see him first." },
+  ]);
+  assert.ok(alignNarrativeCamera(same.beats, same.words, regions, same.duration, "vertical", "calm").every(shot => shot.transition === "continuous"));
+});
+
 test("the chosen pacing changes how often the camera moves", () => {
   const count = (pacing: string) => alignNarrativeCamera(story.beats, story.words, regions, story.duration, "vertical", pacing).length;
   assert.ok(count("detailed") > count("calm"));

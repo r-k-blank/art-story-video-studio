@@ -97,11 +97,14 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
       const last = piece === bounds.length - 2;
       const pieceWords = aligned.filter(word => Number(word.start) >= bounds[piece] - 1e-6 && (last || Number(word.start) < bounds[piece + 1] - 1e-6));
       const { safe, zoom, x, y } = framingFor(current);
-      let target: any = { focus_label: current.label, region_id: current.id, x, y, zoom }, instruction: string;
+      let target: any = { focus_label: current.label, region_id: current.id, x, y, zoom }, instruction: string, transition = "continuous";
       const named = piece > 0 && !(payoff && last) ? namedRegion(pieceWords.map(word => word.word).join(" "), regions, current.id) : null;
       // The opening is a push already framed on the hook's evidence at 0.0 s; a
       // reframe would start on the whole artwork and spend the hook travelling.
-      if (piece === 0) instruction = index === 0 ? "slow_push" : payoff && bounds.length === 2 ? "hold" : "smooth_focus";
+      if (piece === 0 && beat.role === "turn" && shots.length && shots.at(-1).region_id !== current.id) {
+        // The turn changes how the scene reads: cut to its evidence and push in.
+        instruction = "slow_push"; transition = "hard_cut";
+      } else if (piece === 0) instruction = index === 0 ? "slow_push" : payoff && bounds.length === 2 ? "hold" : "smooth_focus";
       else if (payoff && last && overview && overview.id !== current.id) {
         // The ending opens out to the whole painting, which also prepares a loop.
         target = { focus_label: overview.label, region_id: overview.id, x: overview.anchor_x ?? .5, y: overview.anchor_y ?? .5, zoom: 1 };
@@ -116,7 +119,7 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
       } else if (piece % 2 === 1 && safe / zoom >= 1.15) { target.zoom = Math.min(safe, zoom * 1.25); instruction = "slow_push"; }
       else if (zoom >= 1.3) { target.zoom = Math.max(1, zoom / 1.25); instruction = "slow_pullback"; }
       else instruction = "ambient_drift";
-      shots.push({ start_seconds: bounds[piece], end_seconds: bounds[piece + 1], ...target, edit_instruction: instruction, transition: "continuous",
+      shots.push({ start_seconds: bounds[piece], end_seconds: bounds[piece + 1], ...target, edit_instruction: instruction, transition,
         narrative_role: beat.role, evidence_claim_ids: beat.claim_ids, narration_excerpt: pieceWords.map(word => word.word).join(" ") || beat.excerpt,
         timing_source: "display-word alignment on adopted master",
         payoff_hold_seconds: payoff && last ? Math.max(0, duration - Number(aligned.at(-1).end)) : 0 });

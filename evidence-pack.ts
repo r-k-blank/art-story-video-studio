@@ -115,6 +115,10 @@ export function buildEvidencePack(project: any, image: EvidenceImageContext = {}
   }, base, "visual_analysis"));
   const questions_to_verify = (Array.isArray(analysis.details_to_verify) ? analysis.details_to_verify : []).filter((value: any) => text(value, 1000)).slice(0, 12);
   if (!sources.length) warnings.push("No usable factual sources are attached. Use a visual reading or add checked source extracts instead of inventing history.");
+  // Research warnings (no article about this artwork) hold until the editor adds a source of their own.
+  else if (!sources.some(source => source.editor_supplied)) {
+    for (const warning of Array.isArray(project.research?.warnings) ? project.research.warnings : []) if (text(warning, 400)) warnings.push(warning);
+  }
   if (!image_available) warnings.push("The artwork image is unavailable; visual observations cannot be confirmed here.");
   if (observations.length) warnings.push("Model observations are visual suggestions, not verified identities, dates or intentions.");
   if (claims.some(claim => ["insufficient", "stale", "disputed"].includes(claim.state))) warnings.push("Some editorial claims need evidence review before they are used in narration.");

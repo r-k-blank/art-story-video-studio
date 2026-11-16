@@ -1,5 +1,10 @@
 export const evidenceLimits = { claims: 24, claimCharacters: 1000, references: 3, excerptCharacters: 1200,
   regionsPerClaim: 6, sources: 20, sourceCharacters: 15000, observations: 24 } as const;
+/** Roles of the story passages, in story order: the hook opens a question, the
+ * reward and details build toward it, the turn changes how the scene reads, and
+ * the payoff answers it and states the painting's idea. */
+export const NARRATIVE_ROLES = ["hook", "reward", "context", "detail", "turn", "payoff"] as const;
+export type NarrativeRole = typeof NARRATIVE_ROLES[number];
 export type ClaimKind = "observation" | "fact" | "interpretation";
 export type ClaimState = "supported" | "reviewed" | "unverified" | "insufficient" | "stale" | "disputed";
 export type SourceReference = { source_id: string; source_version: string; excerpt: string };

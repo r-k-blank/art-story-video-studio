@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { inputError } from "./studio-core.js";
 import type { VoiceEngine, VoicePlan, VoiceProfile } from "./voice-provider.js";
+import { NARRATIVE_ROLES, type NarrativeRole } from "./story-schemas.js";
 
 export const JOSEFF_VOICE_ID = "664d5833-ce69-44d0-bbab-35e0771f2987";
 export const VOICE_DIRECTION_VERSION = 1;
@@ -18,7 +19,7 @@ export type DirectionIntensity = "calm" | "restrained" | "clear";
  * 200 ms. Emotional accents are added only when an intensity is chosen.
  */
 export const DEFAULT_DIRECTION_INTENSITY: DirectionIntensity = "calm";
-export type NarrativeVoiceBeat = { role: "hook" | "reward" | "context" | "detail" | "payoff"; excerpt: string };
+export type NarrativeVoiceBeat = { role: NarrativeRole; excerpt: string };
 export type DirectionOverride = { paragraph_id: string; preset: string; speed?: number; performed_anger?: boolean };
 export type VoiceDirection = {
   version: 1; compiler: "studio-narrative-v1"; profile_id: string; profile_version: 1;
@@ -78,7 +79,7 @@ export function compileVoiceDirection(input: {
 
   if (input.beats !== undefined && (!Array.isArray(input.beats) || input.beats.length > 100)) invalid("Narrative voice beats are invalid.");
   for (const beat of input.beats ?? []) {
-    if (!beat || !["hook", "reward", "context", "detail", "payoff"].includes(beat.role) || typeof beat.excerpt !== "string" || !beat.excerpt.trim()) invalid("Narrative voice beats must contain an exact script excerpt and supported role.");
+    if (!beat || !(NARRATIVE_ROLES as readonly string[]).includes(beat.role) || typeof beat.excerpt !== "string" || !beat.excerpt.trim()) invalid("Narrative voice beats must contain an exact script excerpt and supported role.");
   }
   // Story beats can only add accents. A calm delivery uses none, so beats left
   // over from before a manual script edit never direct it and never block it.
@@ -121,10 +122,10 @@ export function compileVoiceDirection(input: {
     // threats stay calm, and a passage containing the payoff gets room to land.
     const negatedThreat = /\b(?:no|not|never|without|isn['’]t|wasn['’]t)\b[^.!?]{0,65}\b(?:danger|threat|violent|violence|anger|angry|attack|risk|fear|afraid|conflict)\b/i.test(row.text);
     if (profile.id !== "calm_v1" && intensity !== "calm" && row.engine === "indextts" && !negatedThreat
-      && !roles.includes("payoff") && !roles.includes("context") && roles.some(role => role === "hook" || role === "detail") && accents < maximumAccents) {
+      && !roles.includes("payoff") && !roles.includes("context") && roles.some(role => role === "hook" || role === "detail" || role === "turn") && accents < maximumAccents) {
       const urgent = /\b(?:look closely|look at|notice|watch|hidden|unexpected|reveals?|secret|disappears?)\b/i.test(row.text);
       preset = intensity === "clear" && urgent ? "index_tense_clear" : "index_tense_subtle";
-      reason = `Restrained ${roles.includes("hook") ? "opening" : "detail"} accent grounded in an exact narrative beat; return to the stable baseline.`;
+      reason = `Restrained ${roles.includes("hook") ? "opening" : roles.includes("turn") ? "turn" : "detail"} accent grounded in an exact narrative beat; return to the stable baseline.`;
       source = "narrative"; accents++;
     }
     const override = overrides.find(value => value.paragraph_id === row.id);

@@ -38,6 +38,15 @@ test("evidence identities are deterministic and reviewed sources never create ap
   assert.ok(first.questions_to_verify.includes("Is the figure a student?"));
   assert.equal(stableEvidenceHash({ b: 2, a: 1 }), stableEvidenceHash({ a: 1, b: 2 }));
 });
+test("a missing artwork article is a warning for the writer until the editor adds a source", () => {
+  const wikipediaOnly: any = fixture();
+  wikipediaOnly.research = { sources: [{ title: "Pavel Fedotov", url: "https://en.wikipedia.org/wiki/Pavel_Fedotov", summary: "Pavel Fedotov was an amateur Russian painter.", role: "artist" }],
+    warnings: ["No Wikipedia article about this specific artwork was found, so its story is not sourced."] };
+  assert.match(buildEvidencePack(wikipediaOnly, image).warnings.join(" "), /No Wikipedia article about this specific artwork/);
+  wikipediaOnly.research.sources.push({ title: "Museum label", url: "https://museum.example/label", summary: "The bride turns away as the suitor enters.", method: "editor-supplied excerpt" });
+  assert.doesNotMatch(buildEvidencePack(wikipediaOnly, image).warnings.join(" "), /No Wikipedia article/, "the editor's own source resolves it");
+  assert.equal(buildEvidencePack(fixture(), image).version, buildEvidencePack(fixture(), image).version, "projects without research warnings keep their version");
+});
 test("a supported fact needs explicit editor review and an exact current source excerpt", () => {
   const project = fixture(), pack = buildEvidencePack(project, image);
   assert.equal(buildEvidencePack(withClaims(project, [claim(pack)]), image).claims[0].state, "unverified");
