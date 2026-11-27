@@ -92,6 +92,12 @@ export function fullViewShare(image: ImageSize, format: string): FullViewShare |
   const sourceAspect = width / height, targetAspect = format === "horizontal" ? 16 / 9 : 9 / 16;
   return { width: Math.min(1, targetAspect / sourceAspect), height: Math.min(1, sourceAspect / targetAspect) };
 }
+/** Zoom at which the entire painting fits inside the output (below 1 shows a
+ * backdrop). Mirrors contain_zoom in camera_renderer.py; keep both in step. */
+export function containZoom(image: ImageSize, format: string): number | null {
+  const share = fullViewShare(image, format);
+  return share ? Math.min(1, share.width, share.height) : null;
+}
 /** Zoom beyond which the output upscales the source more than 2.2x. Mirrors
  * resolution_zoom_limit in camera_framing.py; keep both in step. */
 export function resolutionZoomLimit(image: ImageSize, format: string): number | null {

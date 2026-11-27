@@ -188,6 +188,44 @@ def _show_named_subjects(beats: list[dict[str, Any]], regions: list[dict[str, An
     return repairs
 
 
+def _open_on_the_hook(beats: list[dict[str, Any]], regions: list[dict[str, Any]], document: dict[str, Any]) -> list[str]:
+    """The first frame shows the hook's subject as completely as the shot's own
+    framing does. A hook_reveal starts closer than its framing; when that start
+    would crop the subject, it starts wider, or opens with a push when too
+    little reveal would remain. The renderer starts every opening on its own
+    framing and already moving, so only this tighter start needs a check.
+    """
+    if not beats or str(beats[0].get("edit_instruction")) != "hook_reveal":
+        return []
+    beat = beats[0]
+    region = next((item for item in regions if item.get("id") == beat.get("region_id")), None)
+    if not region or region.get("id") == "region-overview" or not (region.get("width") and region.get("height")):
+        return []
+    source_aspect = float(document.get("source_aspect", 1.0))
+    target_aspect = 16 / 9 if document.get("format") == "horizontal" else 9 / 16
+    zoom = float(beat.get("zoom", 1.0))
+    required = min(.98, visible_fraction(region, beat, source_aspect, target_aspect)) - .01
+
+    def shown(hook_zoom: float) -> float:
+        pose = {"x": beat.get("hook_x", beat.get("x", .5)), "y": beat.get("hook_y", beat.get("y", .5)), "zoom": hook_zoom}
+        return visible_fraction(region, pose, source_aspect, target_aspect)
+    hook_zoom = float(beat.get("hook_zoom", min(5.0, max(1.35, zoom * 1.16))))
+    if shown(hook_zoom) >= required:
+        return []
+    low, high = zoom, hook_zoom
+    for _ in range(24):
+        middle = (low + high) / 2
+        low, high = (middle, high) if shown(middle) >= required else (low, middle)
+    label = region.get("label", "the hook's subject")
+    if low < zoom * 1.03:
+        beat["edit_instruction"] = "slow_push"
+        for key in ("hook_x", "hook_y", "hook_zoom"):
+            beat.pop(key, None)
+        return [f"shot 1: a reveal from closer would crop {label} in the first frame; the shot opens with a push instead"]
+    beat["hook_zoom"] = round(low, 3)
+    return [f"shot 1: the reveal starts wider so {label} is complete in the first frame"]
+
+
 def _distance(a: dict[str, Any], b: dict[str, Any]) -> float:
     return math.hypot(float(a.get("x", 0.5)) - float(b.get("x", 0.5)),
                       float(a.get("y", 0.5)) - float(b.get("y", 0.5)))
@@ -858,8 +896,9 @@ def plan_edit(document: dict[str, Any]) -> dict[str, Any]:
     if not selected:
         selected = _global_select(timeline, regions, source_beats, str(document.get("format", "vertical")))
     subject_repairs = _show_named_subjects(selected, regions, document)
+    opening_repairs = _open_on_the_hook(selected, regions, document)
     repaired, report = _repair_and_grade(selected, duration, document)
-    report["automatic_repairs"] = subject_repairs + list(report.get("automatic_repairs") or [])
+    report["automatic_repairs"] = subject_repairs + opening_repairs + list(report.get("automatic_repairs") or [])
     report["spoken_subject_repairs"] = len(subject_repairs)
     report["zoom_limit"] = round(zoom_limit, 3) if zoom_limit is not None else None
     provider = (document.get("director_plan") or {}).get("studio_provider", "ai")

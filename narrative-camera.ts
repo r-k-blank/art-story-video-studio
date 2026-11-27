@@ -19,6 +19,18 @@ export function narrativeWordSpans(narrative: any[], words: any[]): { start: num
   if (offset !== words.length) throw inputError("Narrative beats do not cover all aligned words.", 409);
   return spans;
 }
+/** Real spoken time span of every story passage, or [] when the story or its
+ * alignment is unavailable or stale. Passages tile the narration from 0 to `duration`.
+ */
+export function storyPassageTimes(project: any, duration: number): { role: string; start: number; end: number; region_id: string }[] {
+  const beats = project?.package?.story?.narrative_beats, words = project?.captions?.words || [];
+  try {
+    const spans = narrativeWordSpans(beats, words);
+    return beats.map((beat: any, index: number) => ({ role: beat.role, region_id: beat.region_id,
+      start: index === 0 ? 0 : Math.round(Number(words[spans[index].start].start) * 100) / 100,
+      end: index === beats.length - 1 ? duration : Math.round(Number(words[spans[index + 1].start].start) * 100) / 100 }));
+  } catch { return []; }
+}
 /** Real start of the payoff passage in the adopted master, or null when the
  * narrative beats, their roles or the word alignment are unavailable or stale.
  */

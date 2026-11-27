@@ -29,10 +29,22 @@ export function estimateTextWidth(text, fontSize) {
   return units * Number(fontSize);
 }
 
+// Approximate starting points for each app's overlaid controls; editable and
+// not guarantees. `universal_vertical` is the union of the three platforms.
+export const SAFE_ZONE_PRESETS = Object.freeze({
+  legacy: { preset: 'legacy' },
+  shorts: { preset: 'shorts', top: .14, bottom: .20, sides: .10 },
+  clean: { preset: 'clean', top: .08, bottom: .10, sides: .08 },
+  universal_vertical: { preset: 'universal_vertical', top: .15, bottom: .25, sides: .11 },
+  youtube_shorts: { preset: 'youtube_shorts', top: .12, bottom: .22, sides: .10 },
+  instagram_reels: { preset: 'instagram_reels', top: .14, bottom: .25, sides: .10 },
+  tiktok: { preset: 'tiktok', top: .13, bottom: .25, sides: .11 },
+});
+
 export function captionSafeZone(value) {
-  const presets = { legacy: { preset: 'legacy' }, shorts: { preset: 'shorts', top: .14, bottom: .20, sides: .10 }, clean: { preset: 'clean', top: .08, bottom: .10, sides: .08 } };
+  const presets = SAFE_ZONE_PRESETS;
   if (value == null) return presets.legacy;
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !['legacy', 'shorts', 'clean', 'custom'].includes(value.preset)
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !(Object.hasOwn(presets, value.preset) || value.preset === 'custom')
     || Object.keys(value).some(key => !['preset', 'top', 'bottom', 'sides'].includes(key))) throw new Error('Choose a supported caption safe zone.');
   if (value.preset !== 'custom') return { ...presets[value.preset] };
   const { top, bottom, sides } = value;
@@ -213,6 +225,79 @@ export function captionEvents(timeline) {
     }
   }
   return events;
+}
+
+// Kinetic captions: each phrase enters with a short scale-in. Shared numbers
+// keep the canvas preview and the ASS transform identical.
+export const KINETIC_POP = Object.freeze({ durationMs: 90, fromScale: .88 });
+export const EMPHASIS_STYLE = Object.freeze({ color: '#ffd75b', assColor: '&H005BD7FF&', scale: 1.08, minGapSeconds: 2.5 });
+export const HEADLINE_STYLE = Object.freeze({ fadeInMs: 120, fadeOutMs: 220, popMs: 140, fromScale: .92, sizeRatio: .82, gapRatio: .35 });
+
+/** Scale of a kinetic phrase `elapsed` seconds after it appeared. */
+export function kineticScale(elapsed) {
+  const t = Math.max(0, Math.min(1, Number(elapsed) * 1000 / KINETIC_POP.durationMs));
+  const eased = 1 - (1 - t) ** 3;
+  return KINETIC_POP.fromScale + (1 - KINETIC_POP.fromScale) * eased;
+}
+
+const GENERIC_LABEL_WORDS = new Set(['figure', 'figures', 'detail', 'details', 'background', 'foreground', 'area', 'part', 'left', 'right', 'upper', 'lower',
+  'center', 'centre', 'middle', 'side', 'small', 'large', 'scene', 'painting', 'image', 'overview', 'whole', 'composition', 'group', 'region', 'object',
+  'person', 'people', 'there', 'their', 'with', 'from', 'into', 'over', 'under', 'near', 'behind', 'front', 'other', 'another']);
+const stem = (value) => { const word = token(value).replace(/'s$/u, ''); return word.length > 4 ? word.replace(/(es|s)$/u, '') : word; };
+
+/**
+ * Words worth emphasising in captions: the artist, the artwork title, years
+ * and nouns from verified region labels. Lower priority numbers win.
+ */
+export function emphasisTerms({ artist = '', title = '', labels = [] } = {}) {
+  const terms = new Map();
+  const add = (text, priority, minimum) => {
+    for (const raw of plainText(text).split(/\s+/u)) {
+      const word = stem(raw);
+      if (word.length < minimum || JOIN_WORDS.has(word) || GENERIC_LABEL_WORDS.has(word)) continue;
+      if (!terms.has(word) || terms.get(word) > priority) terms.set(word, priority);
+    }
+  };
+  add(artist, 1, 3); add(title, 1, 4);
+  for (const label of Array.isArray(labels) ? labels.slice(0, 40) : []) add(label, 3, 4);
+  return terms;
+}
+
+/** One emphasised word per phrase at most, spaced at least EMPHASIS_STYLE.minGapSeconds apart. */
+export function phraseEmphasis(timeline, terms) {
+  const result = new Array(timeline.length).fill(-1);
+  if (!(terms instanceof Map) || !terms.size) return result;
+  let last = -Infinity;
+  timeline.forEach((phrase, phraseIndex) => {
+    if (phrase.start - last < EMPHASIS_STYLE.minGapSeconds) return;
+    let best = -1, bestPriority = Infinity;
+    phrase.words.forEach((word, index) => {
+      const plain = token(word.word), key = stem(word.word);
+      const priority = /^\d{4}$/u.test(plain) ? 2 : terms.get(key);
+      if (priority === undefined) return;
+      if (priority < bestPriority || (priority === bestPriority && plain.length > token(phrase.words[best].word).length)) { best = index; bestPriority = priority; }
+    });
+    if (best >= 0) { result[phraseIndex] = best; last = phrase.start; }
+  });
+  return result;
+}
+
+/** Headline lines, size and top edge inside the safe zone (output pixels). */
+export function headlineLayout(text, width = 1080, height = 1920, captionSize = 'medium', safeZone = undefined, measureText = undefined) {
+  const metrics = captionMetrics(width, height, captionSize, safeZone ?? SAFE_ZONE_PRESETS.universal_vertical);
+  const words = plainText(text).split(/\s+/u).filter(Boolean).map((word) => ({ word }));
+  const top = metrics.vertical ? Math.max(metrics.topMargin, height * .08) : Math.max(metrics.topMargin * .6, height * .06);
+  const layout = words.length ? phraseLayout(words, metrics.fontSize * HEADLINE_STYLE.sizeRatio, metrics.maxWidth, measureText) : { fontSize: 0, lines: [] };
+  return { ...layout, top, centerX: width / 2, lineHeight: layout.fontSize * 1.18 };
+}
+
+/** Opacity and scale of the headline at `time`, or null when it is not visible. */
+export function headlineAt(headline, time) {
+  if (!headline || !(time >= headline.start) || !(time < headline.end)) return null;
+  const elapsed = (time - headline.start) * 1000, remaining = (headline.end - time) * 1000;
+  const opacity = Math.max(0, Math.min(1, elapsed / HEADLINE_STYLE.fadeInMs, remaining / HEADLINE_STYLE.fadeOutMs));
+  const pop = Math.max(0, Math.min(1, elapsed / HEADLINE_STYLE.popMs));
+  return { opacity, scale: HEADLINE_STYLE.fromScale + (1 - HEADLINE_STYLE.fromScale) * (1 - (1 - pop) ** 3) };
 }
 
 /** Explicit, sparse display-word overlays. Never infer a keyword from phonetic text. */

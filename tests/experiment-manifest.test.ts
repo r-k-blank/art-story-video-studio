@@ -275,3 +275,37 @@ test("the mix factor follows the sound actually rendered, not review flags or un
     metric: "completion_rate", window: "24h", platform: "youtube_shorts" });
   assert.doesNotMatch(result.confounds.join(" "), /mix did not change/);
 });
+
+test("platform metrics, Trial Reels and variant roles import without changing older rows", () => {
+  const value = manifest();
+  const imported = importRows([
+    row(value, { metric: "reach", value: 1200, numerator: null, denominator: null, denominator_definition: null, trial_reel: true, variant_role: "variant", platform: "instagram_reels" }),
+    row(value, { metric: "shares_per_reach", measurement: "derived", value: null, numerator: 36, denominator: 1200, denominator_definition: "Accounts reached", publication_id: "p2" }),
+    row(value, { metric: "skip_rate", value: 41, numerator: null, denominator: null, denominator_definition: null, trial_reel: "false", publication_id: "p3" }),
+    row(value, { publication_id: "p4" }),
+  ], [value]);
+  assert.equal(imported[0].trial_reel, true); assert.equal(imported[0].variant_role, "variant");
+  assert.equal(imported[1].value, 3); assert.equal(imported[1].formula, "numerator / denominator * 100");
+  assert.equal(imported[2].trial_reel, false);
+  assert.ok(!("trial_reel" in imported[3]) && !("variant_role" in imported[3]), "rows without the new fields stay as before");
+  assert.equal(imported[3].observation_id, importRows([row(value, { publication_id: "p4" })], [value])[0].observation_id, "observation identity is unchanged");
+  assert.throws(() => importRows([row(value, { metric: "non_follower_reach_share", value: 140, numerator: null, denominator: null, denominator_definition: null })], [value]), /cannot exceed 100/);
+  assert.throws(() => importRows([row(value, { trial_reel: "maybe" })], [value]), /trial_reel/);
+  assert.throws(() => importRows([row(value, { variant_role: "winner" })], [value]), /variant_role/);
+  assert.ok(observationCsvTemplate.trim().endsWith("trial_reel,variant_role"));
+});
+
+test("the on-screen headline is a recorded factor, and older exports without it stay comparable", () => {
+  const base = project(), withHeadline = structuredClone(base), plain = structuredClone(base);
+  (withHeadline.render as any).headline = { text: "Why is the hand raised?", start_seconds: 0, end_seconds: 3.2, source: "editor" };
+  (plain.render as any).headline = null;
+  const a = buildExportManifest(withHeadline, { createdAt: "2026-11-01T00:00:00Z" }), b = buildExportManifest(plain, { createdAt: "2026-11-01T00:00:00Z" });
+  assert.notEqual(a.factors.headline, null); assert.notEqual(b.factors.headline, null); assert.notEqual(a.factors.headline, b.factors.headline);
+  assert.equal(buildExportManifest(base, { createdAt: "2026-11-01T00:00:00Z" }).factors.headline, null, "a render that did not record a headline leaves it unknown");
+  // Older manifests have no headline factor at all; that is not a missing control.
+  const left = manifest(), right = manifest("Look at the brush.");
+  delete (left.factors as any).headline; delete (right.factors as any).headline;
+  const result = compareVariants([left, right], observations(left, right), { left_variant_id: left.variant_id, right_variant_id: right.variant_id,
+    variable: "hook", metric: "completion_rate", window: "24h", platform: "youtube_shorts" });
+  assert.ok(!(result.missing || []).some((item: string) => /headline/.test(item)));
+});

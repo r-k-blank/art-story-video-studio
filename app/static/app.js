@@ -1,8 +1,13 @@
 let captionLayout;
 const captionLayoutReady = import('/static/caption-layout.js').then((module) => { captionLayout = module; });
+let visualLayers, beatSync;
+import('/static/beat-sync.js').then((module) => { beatSync = module; });
+import('/static/visual-layers.js').then((module) => { visualLayers = module; if (state.project) drawCanvasPreviewFrame(state.previewTime); });
 let visualEffects;
 let experimentsPanel;
 let presentationPanel;
+let shortsReadinessPanel;
+let publishPackPanel, voiceLeadTrimPanel, visualLayersPanel, storyToolsPanel;
 let workflowsPanel;
 let voiceDirectionPanel, pronunciationPanel, voiceRevisionsPanel, voiceDirectionDirty = false;
 import('/static/voice-revisions.js').then(({ mountVoiceRevisions }) => {
@@ -22,6 +27,10 @@ import('/static/workflows.js').then(({ mountWorkflows }) => {
   workflowsPanel = mountWorkflows($('#workspace'), { api, getProject: () => state.project, onAccepted: setProject });
   workflowsPanel.refresh();
 });
+import('/static/story-tools.js').then(({ mountStoryTools }) => {
+  storyToolsPanel = mountStoryTools($('#workspace'), { api, getProject: () => state.project, runBusy: withBusy, onSaved: setProject });
+  storyToolsPanel.refresh();
+});
 import('/static/experiments.js').then(({ mountExperiments }) => {
   experimentsPanel = mountExperiments($('#workspace'), { api, getProject: () => state.project });
   experimentsPanel.refresh();
@@ -29,6 +38,26 @@ import('/static/experiments.js').then(({ mountExperiments }) => {
 import('/static/presentation.js').then(({ mountPresentation }) => {
   presentationPanel = mountPresentation($('#presentation-settings-host'), { api, getProject: () => state.project, onSaved: setProject });
   presentationPanel.refresh();
+});
+import('/static/shorts-readiness.js').then(({ mountShortsReadiness }) => {
+  shortsReadinessPanel = mountShortsReadiness($('#shorts-readiness-host'), { api, getProject: () => state.project,
+    getOptions: () => ({ useMusic: $('#use-music')?.checked !== false, burnCaptions: $('#burn-captions')?.checked !== false }),
+    onSeek: (seconds) => { stopCameraPreview(); state.previewTime = seconds; drawCanvasPreviewFrame(seconds); $('#camera-canvas')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } });
+  shortsReadinessPanel.refresh();
+});
+import('/static/visual-layers-panel.js').then(({ mountVisualLayers }) => {
+  visualLayersPanel = mountVisualLayers($('#shorts-readiness-host'), { api, getProject: () => state.project, runBusy: withBusy, onSaved: setProject,
+    onSeek: (seconds) => { stopCameraPreview(); state.previewTime = seconds; drawCanvasPreviewFrame(seconds); $('#camera-canvas')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } });
+  visualLayersPanel.refresh();
+});
+import('/static/voice-lead-trim.js').then(({ mountVoiceLeadTrim }) => {
+  voiceLeadTrimPanel = mountVoiceLeadTrim($('#audio-preview').parentElement, { api, getProject: () => state.project, runBusy: withBusy, onSaved: setProject,
+    realign: () => { const button = $('#captions-button'); if (button && !button.disabled) button.click(); } });
+  voiceLeadTrimPanel.refresh();
+});
+import('/static/publish-pack.js').then(({ mountPublishPack }) => {
+  publishPackPanel = mountPublishPack($('#publish-pack-host'), { api, getProject: () => state.project, runBusy: withBusy });
+  publishPackPanel.refresh();
 });
 const visualEffectsReady = import('/static/visual-effects.js').then((module) => { visualEffects = module; });
 const state = { project: null, activeBeatIndex: 0, previewPlaying: false, previewTime: 0, animFrameId: null, musicLibrary: [], previewImage: null, previewImageUrl: '', effectMasks: new Map(), effectAlphaMasks: new Map(), maskEditMode: null, activeEffectRow: null, selectionBoxMode: false, selectionDrag: null };
@@ -241,6 +270,8 @@ function hydrateControls(restore = false) {
   }
   if (restore && p?.caption_settings?.style && $('#caption-style')) {
     $('#caption-style').value = p.caption_settings.style;
+  } else if (restore && p?.presentation?.shorts?.enabled && $('#caption-style')) {
+    $('#caption-style').value = 'kinetic';
   }
   if (restore && p?.editing_settings?.quality && $('#editing-quality')) {
     $('#editing-quality').value = p.editing_settings.quality;
@@ -652,7 +683,7 @@ function resetToNewProject() {
   drafts.beforeReplace();
   drafts.id = null; drafts.dirty.clear();
   state.project = null;
-  workflowsPanel?.refresh(); experimentsPanel?.refresh(); presentationPanel?.refresh();
+  workflowsPanel?.refresh(); experimentsPanel?.refresh(); presentationPanel?.refresh(); shortsReadinessPanel?.refresh(); publishPackPanel?.refresh(); voiceLeadTrimPanel?.refresh(); visualLayersPanel?.refresh(); storyToolsPanel?.refresh();
   localStorage.removeItem('art-story-video-project-id');
 
   const form = $('#project-form');
@@ -665,6 +696,8 @@ function resetToNewProject() {
     updateDurationHint();
     if (form.elements.format) form.elements.format.value = 'vertical';
     if (form.elements.image_rights_confirmed) form.elements.image_rights_confirmed.checked = false;
+    if (form.elements.shorts_preset) form.elements.shorts_preset.checked = true;
+    if ($('#shorts-preset-option')) $('#shorts-preset-option').hidden = false;
 
     const submitBtn = $('button[type="submit"]', form);
     if (submitBtn) submitBtn.textContent = 'Create project';
@@ -742,6 +775,7 @@ function setProject(project, preserveScroll = true) {
     if (form.elements.format) form.elements.format.value = project.format || 'vertical';
     if (form.elements.manual_notes) form.elements.manual_notes.value = project.manual_notes || '';
     if (form.elements.image_rights_confirmed) form.elements.image_rights_confirmed.checked = Boolean(project.image_rights_confirmed);
+    if ($('#shorts-preset-option')) $('#shorts-preset-option').hidden = true;
 
     const submitBtn = $('button[type="submit"]', form);
     if (submitBtn) submitBtn.textContent = 'Save project settings';
@@ -760,6 +794,7 @@ function setProject(project, preserveScroll = true) {
   setMediaSrc($('#music-preview'), project.files.music);
   $('#image-upload-label').textContent = project.image_filename || 'Choose image';
   $('#audio-upload-label').textContent = project.audio_filename || 'Upload MP3, WAV, M4A…';
+  $('#copy-voice-script').hidden = !project.package?.script;
   $('#music-upload-label').textContent = project.music_source_name || project.music_filename || 'Upload selected track';
   const researchDownload = $('#research-download'); researchDownload.hidden = !project.research; researchDownload.href = `/api/projects/${project.id}/files/research.json`;
   const packageDownload = $('#package-download'); packageDownload.hidden = !project.package; packageDownload.href = `/api/projects/${project.id}/files/package.json`;
@@ -778,6 +813,11 @@ function setProject(project, preserveScroll = true) {
   workflowsPanel?.refresh();
   pronunciationPanel?.refresh();
   presentationPanel?.refresh();
+  shortsReadinessPanel?.refresh();
+  publishPackPanel?.refresh();
+  voiceLeadTrimPanel?.refresh();
+  visualLayersPanel?.refresh();
+  storyToolsPanel?.refresh();
 
   if (preserveScroll && currentScrollTop > 0) {
     requestAnimationFrame(() => {
@@ -921,6 +961,7 @@ function beatRow(beat = {}, index = 0, totalBeatsCount = 1, defaultTotalDuration
       </select>
     </label>
     <button type="button" class="remove-beat">Remove</button>
+    <label class="checkbox beat-whole"><input data-field="framing" type="checkbox" ${beat.framing === 'whole' ? 'checked' : ''} /> Whole painting — the frame shows the entire artwork on a blurred backdrop (zoom and position are ignored)</label>
     <div class="beat-motion-help"><strong>${escapeHtml(movementOptions.find(([value]) => value === selectedInstruction)?.[1] || 'Camera movement')}:</strong> <span>${escapeHtml(movementDescriptions[selectedInstruction] || '')}</span></div>
     <div class="beat-effect-accents" hidden></div>
     ${beat.narration_excerpt ? `<div class="beat-narration"><strong>Narration:</strong> “${escapeHtml(beat.narration_excerpt)}”<span>${escapeHtml(beat.mapping_reason || 'Matched to this visible detail at the spoken timestamp.')}</span></div>` : ''}
@@ -978,6 +1019,7 @@ function readBeatRow(row, fallbackEnd = 0) {
     x: Number($('[data-field="x"]', row)?.value || 0.5),
     y: Number($('[data-field="y"]', row)?.value || 0.5),
     zoom: Number($('[data-field="zoom"]', row)?.value || 1.8),
+    framing: $('[data-field="framing"]', row)?.checked ? 'whole' : undefined,
     edit_instruction: $('[data-field="edit_instruction"]', row)?.value || 'continuous_reframe',
     region_id: row.dataset.regionId || undefined,
     region_confidence: row.dataset.regionConfidence ? Number(row.dataset.regionConfidence) : undefined,
@@ -1745,10 +1787,43 @@ function previewCaptionAt(timeSec, isVertical) {
   const cues = useEditedCues ? parseSrt($('#srt-editor')?.value || state.project?.captions_srt_content || '') : [];
   const size = $('#caption-size')?.value || 'medium';
   const safeZone = state.project?.presentation?.captions?.safe_zone;
-  const key = JSON.stringify({ words, cues, size, isVertical, safeZone });
-  if (state.captionLayoutCache?.key !== key) state.captionLayoutCache = { key, timeline: captionLayout.buildCaptionTimeline({ words, cues, width: isVertical ? 1080 : 1920, height: isVertical ? 1920 : 1080, size, safeZone }) };
+  const regions = state.project?.analysis?.result?.regions || [];
+  const identity = { artist: state.project?.artist || '', title: state.project?.artwork_title || '', labels: regions.map((region) => region?.label).filter(Boolean) };
+  const key = JSON.stringify({ words, cues, size, isVertical, safeZone, identity });
+  if (state.captionLayoutCache?.key !== key) {
+    const timeline = captionLayout.buildCaptionTimeline({ words, cues, width: isVertical ? 1080 : 1920, height: isVertical ? 1920 : 1080, size, safeZone });
+    state.captionLayoutCache = { key, timeline, emphasis: captionLayout.phraseEmphasis(timeline, captionLayout.emphasisTerms(identity)) };
+  }
   const phrase = captionLayout.captionAt(state.captionLayoutCache.timeline, timeSec);
-  return phrase ? { ...phrase, words: phrase.words.map((word) => word.word) } : null;
+  if (!phrase) return null;
+  const index = state.captionLayoutCache.timeline.findIndex((item) => item.start === phrase.start && item.end === phrase.end);
+  return { ...phrase, words: phrase.words.map((word) => word.word), emphasisIndex: state.captionLayoutCache.emphasis[index] ?? -1 };
+}
+
+/** Kinetic captions emphasise key words unless the Shorts preset turned emphasis off. Mirrors server.ts. */
+function captionEmphasisOn(style) {
+  const shorts = state.project?.presentation?.shorts;
+  return style === 'kinetic' && !(shorts?.enabled && shorts?.captions?.emphasis === false);
+}
+
+function drawPreviewHeadline(ctx, canvas, timeSec, isVertical) {
+  const headline = state.project?.shorts_preview?.headline;
+  const visible = captionLayout?.headlineAt(headline, timeSec);
+  if (!visible) return;
+  const baseWidth = isVertical ? 1080 : 1920, scale = canvas.width / baseWidth;
+  const layout = captionLayout.headlineLayout(headline.text, baseWidth, isVertical ? 1920 : 1080, $('#caption-size')?.value || 'medium', state.project?.presentation?.captions?.safe_zone);
+  const fontSize = layout.fontSize * scale, top = layout.top * scale, centerX = canvas.width / 2;
+  ctx.save();
+  ctx.globalAlpha = visible.opacity;
+  ctx.translate(centerX, top); ctx.scale(visible.scale, visible.scale); ctx.translate(-centerX, -top);
+  ctx.font = `700 ${fontSize}px "Segoe UI", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 4 * scale; ctx.shadowOffsetY = 2 * scale;
+  layout.lines.forEach((line, index) => {
+    const y = top + index * layout.lineHeight * scale;
+    ctx.strokeStyle = 'rgba(0,0,0,.92)'; ctx.lineWidth = 5.4 * 2 * scale; ctx.strokeText(line.text, centerX, y);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(line.text, centerX, y);
+  });
+  ctx.restore();
 }
 
 function cameraClamp(value, low, high) {
@@ -1801,7 +1876,14 @@ function continuousCameraSpans(beats, fps) {
   return spans;
 }
 
-function renderedCameraPoseAt(beats, timeSec, duration, fps = 60) {
+/** Zoom at which the whole image fits the frame; mirrors contain_zoom in camera_renderer.py. */
+function containCameraZoom(imageWidth, imageHeight, frameWidth, frameHeight) {
+  if (!(imageWidth > 0 && imageHeight > 0 && frameWidth > 0 && frameHeight > 0)) return 1;
+  const target = frameWidth / frameHeight, source = imageWidth / imageHeight;
+  return Math.min(1, target / source, source / target);
+}
+
+function renderedCameraPoseAt(beats, timeSec, duration, fps = 60, wholeZoom = 1) {
   const frameCount = Math.max(2, Math.round(Math.max(0.1, duration) * fps));
   const frame = Math.max(0, Math.min(frameCount - 1, Math.floor(Math.max(0, timeSec) * fps)));
   let previous = { x: 0.5, y: 0.5, zoom: 1 };
@@ -1820,13 +1902,19 @@ function renderedCameraPoseAt(beats, timeSec, duration, fps = 60) {
     const isCut = beat.transition === 'hard_cut' || legacyCut;
     if (legacyCut) mode = legacyDetailCut ? 'slow_push' : 'ambient_drift';
     const localStart = index === 0 || isCut;
-    if (isCut) startPose = { ...target };
+    // Mirrors build_camera_path: the opening starts on its own framing too.
+    if (localStart) startPose = { ...target };
     const pathOrigin = safeCameraPose({ x: beat.path_from_x ?? target.x, y: beat.path_from_y ?? target.y, zoom: beat.path_from_zoom ?? target.zoom });
     const distinctOrigin = Math.abs(pathOrigin.x - target.x) + Math.abs(pathOrigin.y - target.y) > .025;
     if (localStart && ['guided_pan', 'action_track'].includes(mode) && distinctOrigin) startPose = pathOrigin;
     let endPose = safeCameraPose(target);
 
-    if (mode.includes('hook_reveal')) {
+    if (beat.framing === 'whole' && wholeZoom < 1 - 1e-6) {
+      endPose = { x: .5, y: .5, zoom: wholeZoom };
+      if (localStart) startPose = { x: .5, y: .5, zoom: Math.min(5, wholeZoom * 1.08) };
+      else if (Math.abs(startPose.zoom - wholeZoom) < .01 && Math.abs(startPose.x - .5) + Math.abs(startPose.y - .5) < .01) endPose = { x: .5, y: .5, zoom: wholeZoom * 1.035 };
+      curveControl = null;
+    } else if (mode.includes('hook_reveal')) {
       const fallbackHookZoom = Math.min(5, Math.max(1.35, target.zoom * 1.16));
       startPose = safeCameraPose({
         x: beat.hook_x ?? target.x,
@@ -1972,6 +2060,65 @@ function paintSelectiveColor(ctx, canvas, crop, layers) {
   ctx.putImageData(pixels, 0, 0);
 }
 
+/** Indicators and split screens, drawn from the same timing and geometry as
+ * engine/art_engine/visual_layers.py. `view` maps source pixels to the canvas:
+ * canvas = (source - left) * scale. Saved layers are drawn only while current. */
+function drawVisualLayersPreview(ctx, canvas, img, view, timeSec) {
+  const project = state.project, saved = project?.visual_layers, settings = project?.presentation?.visual || {};
+  if (!visualLayers || !saved || !project.visual_layers_current) return;
+  const layers = { indicators: settings.indicators === 'auto' ? saved.indicators : [], splits: settings.split_screen === 'auto' ? saved.splits : [] };
+  const { split, indicators } = visualLayers.activeLayers(layers, timeSec);
+  const regions = new Map((project.analysis?.result?.regions || []).map((region) => [region.id, region]));
+  const W = canvas.width, H = canvas.height, style = visualLayers.INDICATOR_STYLE;
+  const toCanvas = (x, y) => [(x * img.naturalWidth - view.left) * view.scale, (y * img.naturalHeight - view.top) * view.scale];
+  ctx.save();
+  if (split) {
+    const state2 = visualLayers.splitState(split, timeSec), panelH = Math.floor(H / 2), shift = Math.round(state2.offset * W);
+    const panelAspect = W / panelH, imgAspect = img.naturalWidth / img.naturalHeight;
+    const [baseW, baseH] = imgAspect >= panelAspect ? [img.naturalHeight * panelAspect, img.naturalHeight] : [img.naturalWidth, img.naturalWidth / panelAspect];
+    for (const [name, top, dx] of [['top', 0, -shift], ['bottom', panelH, shift]]) {
+      const pose = split[name], zoom = Math.max(1, Number(pose.zoom) * state2.push), srcW = baseW / zoom, srcH = baseH / zoom;
+      const srcX = Math.max(0, Math.min(img.naturalWidth - srcW, pose.x * img.naturalWidth - srcW / 2));
+      const srcY = Math.max(0, Math.min(img.naturalHeight - srcH, pose.y * img.naturalHeight - srcH / 2));
+      ctx.save(); ctx.beginPath(); ctx.rect(0, top, W, panelH); ctx.clip();
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, dx, top, W, panelH); ctx.restore();
+    }
+    ctx.globalAlpha = 1 - state2.offset; ctx.fillStyle = style.color;
+    const line = Math.max(1, Math.round(visualLayers.SPLIT_TIMING.lineRatio * W)); ctx.fillRect(0, panelH - line / 2, W, line);
+    ctx.restore(); return;
+  }
+  for (const item of indicators) {
+    const region = regions.get(item.region_id), envelope = visualLayers.indicatorEnvelope(item, timeSec);
+    if (!region || !envelope) continue;
+    const [x0, y0] = toCanvas(region.x, region.y), [x1, y1] = toCanvas(region.x + region.width, region.y + region.height);
+    const rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    ctx.globalAlpha = envelope.alpha; ctx.strokeStyle = style.color; ctx.lineCap = 'round';
+    if (item.kind === 'ring') {
+      const ring = visualLayers.ringGeometry(rect, W), arc = visualLayers.ringArc(envelope.draw);
+      ctx.lineWidth = ring.thickness; ctx.beginPath();
+      ctx.ellipse(ring.cx, ring.cy, ring.rx, ring.ry, 0, arc.startDegrees * Math.PI / 180, arc.endDegrees * Math.PI / 180); ctx.stroke();
+    } else if (item.kind === 'trace') {
+      const points = visualLayers.polylinePrefix((item.contour || []).map(([x, y]) => toCanvas(x, y)), envelope.draw);
+      if (points.length > 1) { ctx.lineWidth = Math.max(2, Math.round(style.lineRatio * W)); ctx.beginPath(); ctx.moveTo(...points[0]); for (const point of points.slice(1)) ctx.lineTo(...point); ctx.stroke(); }
+    } else if (item.kind === 'label') {
+      const size = visualLayers.labelFontSize(W); ctx.font = `600 ${size}px "Segoe UI", sans-serif`;
+      const box = visualLayers.labelBox(rect, item.placement, ctx.measureText(item.text).width, size, W), bar = Math.max(2, Math.round(style.lineRatio * W));
+      ctx.fillStyle = 'rgba(12,12,14,.62)'; ctx.beginPath(); ctx.roundRect(box.x, box.y, box.w, box.h, box.h * .28); ctx.fill();
+      ctx.fillStyle = style.color; ctx.fillRect(box.x, box.y + box.h * .22, bar, box.h * .56);
+      ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(item.text, box.x + size * .45 + bar * .5, box.y + box.h / 2);
+    } else if (item.kind === 'loupe') {
+      const sides = project.presentation?.captions?.safe_zone?.preset && project.presentation.captions.safe_zone.preset !== 'legacy'
+        ? (captionLayout?.captionSafeZone(project.presentation.captions.safe_zone).sides ?? .08) : .08;
+      const loupe = visualLayers.loupeGeometry(item.placement, W, H, sides), r = Number(item.source_radius) * img.naturalWidth;
+      const cxSrc = (region.x + region.width / 2) * img.naturalWidth, cySrc = (region.y + region.height / 2) * img.naturalHeight;
+      ctx.save(); ctx.beginPath(); ctx.arc(loupe.cx, loupe.cy, loupe.r, 0, Math.PI * 2); ctx.clip();
+      ctx.drawImage(img, cxSrc - r, cySrc - r, r * 2, r * 2, loupe.cx - loupe.r, loupe.cy - loupe.r, loupe.r * 2, loupe.r * 2); ctx.restore();
+      ctx.lineWidth = loupe.border; ctx.beginPath(); ctx.arc(loupe.cx, loupe.cy, loupe.r, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function applySpotlightPreview(ctx, canvas, img, crop, timeSec) {
   if (!visualEffects) return;
   const layers = [];
@@ -2016,8 +2163,11 @@ function drawCanvasPreviewFrame(timeSec = 0) {
     if (beats.length === 0) {
       beats = [{ start_seconds: 0, end_seconds: totalDuration, focus_label: 'Overall Painting', x: 0.5, y: 0.5, zoom: 1.8, edit_instruction: 'zoom_in' }];
     }
+    // With beat-aware music the export moves hard cuts onto the beat; show the same cuts.
+    if (beatSync && state.project.music_beats && $('#use-music')?.checked !== false) beats = beatSync.snapCutsToBeats(beats, state.project.music_beats, state.project.captions?.words || []).beats;
 
-    const cameraPose = renderedCameraPoseAt(beats, timeSec || 0, totalDuration, $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60));
+    const wholeZoom = beats.some((beat) => beat.framing === 'whole') ? containCameraZoom(img.naturalWidth, img.naturalHeight, canvas.width, canvas.height) : 1;
+    const cameraPose = renderedCameraPoseAt(beats, timeSec || 0, totalDuration, $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60), wholeZoom);
     const i = cameraPose.activeIndex;
     const z = cameraPose.zoom;
     const cx = cameraPose.x;
@@ -2042,17 +2192,35 @@ function drawCanvasPreviewFrame(timeSec = 0) {
       baseSrcW = img.naturalWidth;
     }
 
-    // Apply camera zoom (z >= 1.0)
-    const safeZ = Math.max(1, z);
-    const srcW = baseSrcW / safeZ;
-    const srcH = baseSrcH / safeZ;
+    if (z < 1 - 1e-9) {
+      // Whole-painting framing: a blurred, darkened copy of the same image as
+      // backdrop, then the entire painting, as in camera_renderer.py.
+      const backdropMode = state.project?.presentation?.shorts?.whole_painting?.backdrop || 'blurred';
+      if (backdropMode === 'matte') { ctx.fillStyle = 'rgb(17,18,20)'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+      else {
+        ctx.filter = `blur(${Math.round(canvas.width * .035)}px) brightness(.5)`;
+        ctx.drawImage(img, (img.naturalWidth - baseSrcW) / 2, (img.naturalHeight - baseSrcH) / 2, baseSrcW, baseSrcH, 0, 0, canvas.width, canvas.height);
+        ctx.filter = 'none';
+      }
+      const visibleW = baseSrcW / z, visibleH = baseSrcH / z, scale = canvas.width / visibleW;
+      const axis = (center, size, visible) => visible >= size ? (size - visible) / 2 : Math.max(0, Math.min(size - visible, center * size - visible / 2));
+      const left = axis(cx, img.naturalWidth, visibleW), top = axis(cy, img.naturalHeight, visibleH);
+      ctx.drawImage(img, -left * scale, -top * scale, img.naturalWidth * scale, img.naturalHeight * scale);
+      drawVisualLayersPreview(ctx, canvas, img, { left, top, scale }, timeSec);
+    } else {
+      // Apply camera zoom (z >= 1.0)
+      const safeZ = Math.max(1, z);
+      const srcW = baseSrcW / safeZ;
+      const srcH = baseSrcH / safeZ;
 
-    // Center on focal position (cx, cy) and clamp strictly inside image boundaries
-    const srcX = Math.max(0, Math.min(img.naturalWidth - srcW, cx * img.naturalWidth - srcW / 2));
-    const srcY = Math.max(0, Math.min(img.naturalHeight - srcH, cy * img.naturalHeight - srcH / 2));
+      // Center on focal position (cx, cy) and clamp strictly inside image boundaries
+      const srcX = Math.max(0, Math.min(img.naturalWidth - srcW, cx * img.naturalWidth - srcW / 2));
+      const srcY = Math.max(0, Math.min(img.naturalHeight - srcH, cy * img.naturalHeight - srcH / 2));
 
-    ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
-    applySpotlightPreview(ctx, canvas, img, { srcX, srcY, srcW, srcH }, timeSec);
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
+      applySpotlightPreview(ctx, canvas, img, { srcX, srcY, srcW, srcH }, timeSec);
+      drawVisualLayersPreview(ctx, canvas, img, { left: srcX, top: srcY, scale: canvas.width / srcW }, timeSec);
+    }
 
     // Draw active beat badge
     const activeBeat = beats[i] || beats[0] || { focus_label: 'Overall Painting' };
@@ -2069,6 +2237,8 @@ function drawCanvasPreviewFrame(timeSec = 0) {
         ctx.save();
         let capPos = $('#caption-position')?.value || 'adaptive';
         if (capPos === 'adaptive') capPos = beats.some((beat) => Math.max(0, Math.min(phrase.end, Number(beat.end_seconds)) - Math.max(phrase.start, Number(beat.start_seconds))) >= .12 && Number(beat.y ?? .5) >= .62) ? 'top' : 'bottom';
+        const headline = state.project?.shorts_preview?.headline;
+        if (headline && capPos === 'top' && phrase.start < headline.end) capPos = 'bottom';
         const safeZone = state.project?.presentation?.captions?.safe_zone;
         const metrics = captionLayout.captionMetrics(canvas.width, canvas.height, $('#caption-size')?.value || 'medium', safeZone);
         const scale = canvas.width / (isVertical ? 1080 : 1920);
@@ -2087,28 +2257,45 @@ function drawCanvasPreviewFrame(timeSec = 0) {
         const blockHeight = textHeight + paddingY * 2;
         const blockY = capPos === 'top' ? metrics.topMargin - paddingY : capPos === 'middle' ? (canvas.height - blockHeight) / 2 : canvas.height - metrics.bottomMargin - blockHeight + paddingY;
         ctx.globalAlpha = Math.max(0, Math.min(1, (timeSec - phrase.start) / .07, (phrase.end - timeSec) / .07));
+        const kinetic = capStyle === 'kinetic';
+        const emphasised = captionEmphasisOn(capStyle) ? phrase.emphasisIndex : -1;
+        if (kinetic) {
+          // Scale around the subtitle's alignment point, as libass does.
+          const popScale = captionLayout.kineticScale(timeSec - phrase.start);
+          const anchorY = capPos === 'top' ? blockY : capPos === 'middle' ? blockY + blockHeight / 2 : blockY + blockHeight;
+          ctx.translate(canvas.width / 2, anchorY); ctx.scale(popScale, popScale); ctx.translate(-canvas.width / 2, -anchorY);
+        }
         if (capStyle === 'boxed') {
           ctx.fillStyle = 'rgba(0,0,0,.53)';
           ctx.fillRect((canvas.width - blockWidth) / 2, blockY, blockWidth, blockHeight);
         }
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
         ctx.strokeStyle = 'rgba(0,0,0,.9)';
-        ctx.lineWidth = (capStyle === 'minimal' ? 2.2 : 4.8) * metrics.scale * 2;
+        ctx.lineWidth = (capStyle === 'minimal' ? 2.2 : kinetic ? 6 : 4.8) * metrics.scale * 2;
+        const baseFont = ctx.font, emphasisFont = `700 ${fontSize * captionLayout.EMPHASIS_STYLE.scale}px "Segoe UI", sans-serif`;
         let globalWordIndex = 0;
         lines.forEach((line, lineIndex) => {
           const y = blockY + paddingY + (lineIndex + .5) * lineHeight;
-          let x = (canvas.width - ctx.measureText(line.join(' ')).width) / 2;
+          const widths = line.map((word, wordIndex) => {
+            ctx.font = globalWordIndex + wordIndex === emphasised ? emphasisFont : baseFont;
+            return ctx.measureText(word + (wordIndex < line.length - 1 ? ' ' : '')).width;
+          });
+          let x = (canvas.width - widths.reduce((sum, width) => sum + width, 0)) / 2;
           line.forEach((word, wordIndex) => {
+            const emphasis = globalWordIndex === emphasised;
+            ctx.font = emphasis ? emphasisFont : baseFont;
             if (capStyle !== 'boxed') ctx.strokeText(word, x, y);
-            ctx.fillStyle = globalWordIndex === phrase.activeIndex ? '#ffd75b' : '#ffffff';
+            ctx.fillStyle = emphasis ? captionLayout.EMPHASIS_STYLE.color : !kinetic && globalWordIndex === phrase.activeIndex ? '#ffd75b' : '#ffffff';
             ctx.fillText(word, x, y);
-            x += ctx.measureText(word + (wordIndex < line.length - 1 ? ' ' : '')).width;
+            x += widths[wordIndex];
             globalWordIndex++;
           });
         });
+        ctx.font = baseFont;
         const overlay = captionLayout.keywordEvents({ keywords: state.project?.presentation?.captions?.keywords || [],
           words: state.project?.captions?.words || [], duration: Number(state.project?.audio_duration || state.project?.requested_seconds || 60) })
-          .find((event) => timeSec >= event.start && timeSec < event.end);
+          .find((event) => timeSec >= event.start && timeSec < event.end && !(headline && event.start < headline.end));
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         if (overlay) {
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.font = `700 ${Math.max(16 * metrics.scale, metrics.fontSize * .72)}px "Segoe UI", sans-serif`;
@@ -2119,6 +2306,8 @@ function drawCanvasPreviewFrame(timeSec = 0) {
         ctx.restore();
       }
     }
+
+    drawPreviewHeadline(ctx, canvas, timeSec || 0, isVertical);
 
     // Draw time readout
     const timeSlider = $('#player-progress');
@@ -2701,7 +2890,7 @@ function renderOutput(project) {
     const qa = project.render?.camera_quality;
     const qaHtml = qa ? `<p class="hint">Camera QA: ${qa.quality_passed ? '✓ passed' : 'review needed'} · ${escapeHtml(qa.engine || '')} · ${Number(qa.fps || 0)} fps · ${Number(qa.border_exposure_frames || 0)} exposed-border frames · ${Math.round(Number(qa.stable_frame_ratio || 0) * 100)}% stationary frames</p>` : '';
     const sound = project.render?.sound_mix_report;
-    const soundHtml = sound ? `<details class="result-card"><summary>Sound and ending details</summary><p>${escapeHtml(sound.voice?.source || 'Voice')}: ${escapeHtml(sound.voice?.processing || 'unchanged')}; static gain ${Number(sound.voice?.applied_gain_db || 0).toFixed(1)} dB. No loudness target is certified.</p><p>Ending: ${escapeHtml(project.render?.ending_mode || 'legacy')} · ${Number(project.render?.outro_seconds || 0).toFixed(1)} seconds. Music ${sound.music_used ? 'included' : 'not included'}; ${Number(sound.accent_count || 0)} payoff accents.</p><p>Recorded review for this exact media: voice audition ${sound.review?.voice_auditioned ? 'yes' : 'pending'}; silent visual review ${sound.review?.silent_video_reviewed ? 'yes' : 'pending'}.</p>${(project.render?.presentation_warnings || []).map(warning => `<p class="quality-warning">${escapeHtml(warning)}</p>`).join('')}<p class="hint">${escapeHtml(sound.note || '')}</p></details>` : '';
+    const soundHtml = sound ? `<details class="result-card"><summary>Sound and ending details</summary><p>${escapeHtml(sound.voice?.source || 'Voice')}: ${escapeHtml(sound.voice?.processing || 'unchanged')}; static gain ${Number(sound.voice?.applied_gain_db || 0).toFixed(1)} dB. No loudness target is certified.${sound.output?.measured ? ` Measured export: ${Number(sound.output.integrated_lufs).toFixed(1)} LUFS integrated, ${Number(sound.output.true_peak_dbtp).toFixed(1)} dBTP true peak${sound.output.preset === 'mobile' ? ` (mobile preset −14 LUFS / −1 dBTP: ${sound.output.within_mobile_target ? 'within range' : 'not reached'})` : ''}.` : ''}</p><p>Ending: ${escapeHtml(project.render?.ending_mode || 'legacy')} · ${Number(project.render?.outro_seconds || 0).toFixed(1)} seconds. Music ${sound.music_used ? 'included' : 'not included'}; ${Number(sound.accent_count || 0)} payoff accents.</p><p>Recorded review for this exact media: voice audition ${sound.review?.voice_auditioned ? 'yes' : 'pending'}; silent visual review ${sound.review?.silent_video_reviewed ? 'yes' : 'pending'}.</p>${(project.render?.presentation_warnings || []).map(warning => `<p class="quality-warning">${escapeHtml(warning)}</p>`).join('')}<p class="hint">${escapeHtml(sound.note || '')}</p></details>` : '';
     videoHtml = `
       <div class="result-card">
         <h3>🎬 Final Rendered MP4</h3>
@@ -2777,6 +2966,8 @@ async function upload(slot, input) {
 $('#project-form').addEventListener('submit', async (event) => {
   event.preventDefault(); const form = new FormData(event.currentTarget);
   const payload = Object.fromEntries(form.entries()); payload.requested_seconds = Number(payload.requested_seconds); payload.image_rights_confirmed = form.get('image_rights_confirmed') === 'on';
+  // The preset is chosen once, at creation; later changes go through Presentation & sound.
+  if (state.project?.id) delete payload.shorts_preset; else payload.shorts_preset = form.get('shorts_preset') === 'on' && payload.format !== 'horizontal';
   const button = $('button[type="submit"]', event.currentTarget);
 
   // If there's an active project and the user is updating settings
@@ -2798,6 +2989,28 @@ $('#project-form').addEventListener('submit', async (event) => {
 
 $('#image-input').addEventListener('change', (event) => upload('image', event.currentTarget));
 $('#audio-input').addEventListener('change', (event) => upload('audio', event.currentTarget));
+/** The script for a voice tool outside Studio: the same words, one paragraph per
+ * story passage, so the voice pauses between passages (a clear pause after the
+ * hook also lets hook variants be joined cleanly). */
+function voiceScriptText(project) {
+  const script = String(project?.package?.script || '').trim(), beats = project?.package?.story?.narrative_beats || [];
+  const parts = []; let position = 0;
+  for (const beat of beats) {
+    const excerpt = String(beat?.excerpt || '').trim(), at = excerpt ? script.indexOf(excerpt, position) : -1;
+    if (at < 0) return script;
+    const gap = script.slice(position, at).trim(); if (gap) parts.push(gap);
+    parts.push(excerpt); position = at + excerpt.length;
+  }
+  const rest = script.slice(position).trim(); if (rest) parts.push(rest);
+  return parts.length > 1 ? parts.join('\n\n') : script;
+}
+$('#copy-voice-script').addEventListener('click', async () => {
+  const status = $('#copy-voice-script-status'), project = state.project; status.hidden = false;
+  try {
+    await navigator.clipboard.writeText(voiceScriptText(project));
+    status.textContent = `${project.package?.status === 'editor_approved' ? '' : 'This script is not approved yet. '}Copied. Paste it into ElevenLabs, generate the voice, then upload the file here; captions are aligned to these exact words.`;
+  } catch { status.textContent = 'The script could not be copied; select it in the script panel instead.'; }
+});
 $('#music-input').addEventListener('change', (event) => upload('music', event.currentTarget));
 $('#music-library-select')?.addEventListener('change', (event) => {
   const track = state.musicLibrary.find((item) => item.relative_path === event.currentTarget.value);

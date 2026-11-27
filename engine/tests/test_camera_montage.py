@@ -124,9 +124,15 @@ class CameraMontageTests(unittest.TestCase):
         np.testing.assert_allclose(push[0, :2], [.25, .7], atol=1e-9)
         self.assertGreaterEqual(push[0, 2], 2.1 * .9 - 1e-9)
         self.assertGreater(push[119, 2], push[0, 2])
-        # A reframe opening starts on the whole artwork and spends the hook travelling.
-        reframe = opening("smooth_focus")
-        np.testing.assert_allclose(reframe[0], [.5, .5, 1.0], atol=1e-9)
+        # Every opening starts on its own subject and is already moving at the
+        # first frame: no motion spends the hook travelling in from the centre
+        # of the painting (SH1-02).
+        for instruction in ("smooth_focus", "continuous_reframe", "guided_pan", "action_track",
+                            "ambient_drift", "micro_push", "slow_pullback", "hook_reveal"):
+            path = opening(instruction)
+            self.assertLess(abs(path[0, 0] - .25) + abs(path[0, 1] - .7), .03, instruction)
+            self.assertGreater(path[0, 2], 2.1 * .9 - 1e-9, instruction)
+            self.assertGreater(float(np.linalg.norm(path[1] - path[0])), 1e-5, instruction)
 
     def test_continuous_boundary_never_jumps_to_a_path_anchor(self):
         path, report = build_camera_path({"fps": 30, "duration": 6, "beats": [

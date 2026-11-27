@@ -143,6 +143,7 @@
                 <span id="target-words-hint" class="hint">Target narration speed: ~150 words for 60s video (~2.5 words/sec, measured on real voice-overs).</span>
               </div>
               <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
+              <label class="wide checkbox" id="shorts-preset-option"><input name="shorts_preset" type="checkbox" checked /> <span>Shorts / Reels preset for vertical videos: on-screen headline over the hook, kinetic captions, whole-painting reveal at the payoff, return-to-opening loop and subtle camera sound effects. Each choice can be changed later.</span></label>
               <label class="wide">Editorial instructions <span class="optional">tone, audience, facts to emphasize</span><textarea name="manual_notes" rows="3" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
               <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
               <button class="primary wide" type="submit">Create project</button>
@@ -218,6 +219,8 @@
                   <h3 class="card-title">Voice-over</h3>
                   <label class="dropzone">English voice-over<input id="audio-input" type="file" accept="audio/*" /><span id="audio-upload-label">Upload MP3, WAV, M4A…</span></label>
                   <audio id="audio-preview" controls hidden></audio>
+                  <button type="button" id="copy-voice-script" class="secondary-btn" hidden>Copy script for ElevenLabs</button>
+                  <p id="copy-voice-script-status" class="hint" hidden></p>
                 </div>
                 <div class="action-card">
                   <h3 class="card-title">Music <span class="optional">optional</span></h3>
@@ -293,6 +296,7 @@
                           <option value="cinematic" selected>Outline</option>
                           <option value="minimal">Minimal</option>
                           <option value="boxed">Box</option>
+                          <option value="kinetic">Kinetic (Shorts)</option>
                         </select>
                       </label>
                     </div>
@@ -300,6 +304,7 @@
                   </div>
                   <label class="checkbox"><input id="use-music" type="checkbox" checked /> Mix uploaded music quietly</label>
                   <div id="presentation-settings-host"></div>
+                  <div id="shorts-readiness-host"></div>
                   <div class="field-pair">
                     <label>Export quality<select id="render-profile"><option value="final">Final 1080p</option><option value="preview">Preview 540p</option></select></label>
                     <label>Frame rate<select id="render-fps"><option value="30">30 fps (faster)</option><option value="60" selected>60 fps (smoother)</option></select></label>
@@ -308,6 +313,7 @@
                 </div>
               </div>
               <div id="render-results" class="results" hidden></div>
+              <div id="publish-pack-host"></div>
             </section>
           </section>
         </div>

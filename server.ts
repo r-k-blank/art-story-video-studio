@@ -17,7 +17,7 @@ import { ResourceScheduler, coordinatedOllama } from "./resource-scheduler.js";
 import { applyProjectAudio } from "./voice-manifest.js";
 import { registerStoryApi } from "./story-api.js";
 import { registerNarrativeApi } from "./story-director.js";
-import { alignNarrativeCamera, narrativeWordSpans, usesNarrativeCamera } from "./narrative-camera.js";
+import { alignNarrativeCamera, storyPassageTimes, usesNarrativeCamera } from "./narrative-camera.js";
 import { productionContext, isDraftPreview } from "./production-context.js";
 import { WorkflowRunner, registerWorkflowApi, copySnapshotAssets } from "./workflow-runner.js";
 import { workflowVoiceServices } from "./workflow-voice.js";
@@ -28,10 +28,24 @@ import { pronunciationCurrent } from "./voice-pronunciation.js";
 import { registerExperimentApi, recordExperimentExport } from "./experiment-api.js";
 import { publishingInstructions, publishingSchema, publishingIssues, normalizePublishingCopy, normalizeHashtags } from "./publishing-copy.js";
 import { HOOK_CRAFT, SPOKEN_STYLE, narrationIssues, narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock } from "./content-prompts.js";
-import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents } from "./app/static/caption-layout.js";
+import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents, emphasisTerms, phraseEmphasis, headlineLayout, KINETIC_POP, EMPHASIS_STYLE, HEADLINE_STYLE } from "./app/static/caption-layout.js";
+import { resolveHeadline, resolveShorts, shortsPresetPresentation } from "./shorts-preset.js";
+import { motionSfxReport, motionSfxTrack, planMotionSfx } from "./motion-sfx.js";
+import { applyWholeReveal } from "./shorts-camera.js";
 import { resolveEnding } from "./ending-configuration.js";
-import { buildSoundMix } from "./sound-director.js";
+import { buildSoundMix, exportLoudness, soundPolicy } from "./sound-director.js";
 import { inspectPresentationAssets, registerPresentationApi } from "./presentation-api.js";
+import { registerPublishApi } from "./publish-api.js";
+import { registerVoiceLeadTrimApi } from "./voice-lead-trim.js";
+import { PARALLAX_AMPLITUDE, currentVisualLayers, ensureDepthMap, ensureVisualLayers, parallaxBeats, registerVisualLayersApi, rendererLayers, resolveVisual, visualLayersDocument } from "./visual-language.js";
+import { ensureMusicAnalysis, previewMusicBeats, registerMusicSyncApi } from "./music-sync.js";
+import { snapCutsToBeats } from "./app/static/beat-sync.js";
+import { CHANNEL_FORMATS, registerChannelFormatApi, resolveFormat } from "./channel-formats.js";
+import { registerSeriesApi } from "./story-series.js";
+import { applyHookVariant, hookVariantStep, registerHookVariantApi } from "./hook-variants.js";
+import { buildEvidencePack } from "./evidence-pack.js";
+import { imageContext } from "./story-api.js";
+import { retentionLint } from "./retention-lint.js";
 import { cameraPacing, cameraBudget, directorInstructions, directorIssues, normalizeDirectorTiming, storyBeatInstructions, fullViewShare, regionFullViewShare, resolutionZoomLimit } from "./camera-director.js";
 import { effectBudget, effectDirectionInstructions, effectDirectionIssues, effectDirectionSchema, montageSchema, effectReviewSchema, effectReviewInstructions } from "./effects-director.js";
 import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions } from "./region-matching.js";
@@ -441,7 +455,7 @@ async function runLocalEngine(args: string[], gpuSignal?: AbortSignal): Promise<
     jobStage("Waiting for the local GPU before voice alignment");
     return resourceScheduler.run(signal => runLocalEngine(args, signal), { signal: operationSignal(20 * 60 * 1000), onWait: releaseIdleVoiceForGpu });
   }
-  jobStage(({ "analyze-image": "Analyzing image regions", "align-audio": "Aligning voice (the first use may download a speech model)", "render-camera": "Rendering camera", "plan-edit": "Planning montage", "segment-object": "Building object mask" } as Record<string, string>)[args[0]] || "Processing media");
+  jobStage(({ "analyze-image": "Analyzing image regions", "align-audio": "Aligning voice (the first use may download a speech model)", "render-camera": "Rendering camera", "plan-edit": "Planning montage", "segment-object": "Building object mask", "cover-frames": "Making covers", "plan-visual-layers": "Planning visual indicators", "analyze-music": "Measuring the music's beat", "estimate-depth": "Estimating depth for the parallax (the first use downloads a 27 MB model)" } as Record<string, string>)[args[0]] || "Processing media");
   const pythonPath = [ENGINE_DIR, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
   const usePythonSource = !(ENGINE_EXECUTABLE && fs.existsSync(ENGINE_EXECUTABLE)) && fs.existsSync(ENGINE_PYTHON) && fs.existsSync(path.join(ENGINE_DIR, "art_engine", "cli.py"));
   const command = usePythonSource ? ENGINE_PYTHON : ENGINE_EXECUTABLE;
@@ -529,6 +543,15 @@ function publicProject(project: any): any {
   } else {
     result.captions_srt_content = null;
   }
+  // The preview draws exactly the headline the export will burn.
+  const narration = Number(project.audio_duration || project.requested_seconds || 0);
+  result.shorts_preview = { headline: resolveHeadline(project, storyPassages(project, narration)) };
+  // The preview draws saved indicators only while they match the current camera and voice.
+  try { result.visual_layers_current = Boolean(project.visual_layers && currentVisualLayers(project, visualLayersDocument(project, projPath, result.shorts_preview.headline).inputs_sha256)); }
+  catch { result.visual_layers_current = false; }
+  // Hard cuts in the preview land on the same music beats as in the export.
+  result.music_beats = previewMusicBeats(project, projPath);
+  if (project.music_analysis) result.music_analysis = { ...project.music_analysis, beats: undefined, beat_count: project.music_analysis.beats?.length || 0 };
 
   return result;
 }
@@ -562,9 +585,9 @@ function listProjectSummaries(): any[] {
 /** Titles and openings of the latest other projects, so new copy avoids repeating
  * one formula. Production runs omit them: a resumed run must send the same request.
  */
-function recentEpisodes(excludeId: string): { title: string; opening: string }[] {
+function recentEpisodes(excludeId: string): { title: string; opening: string; format?: string }[] {
   if (productionContext()) return [];
-  const episodes: { title: string; opening: string }[] = [];
+  const episodes: { title: string; opening: string; format?: string }[] = [];
   for (const summary of listProjectSummaries()) {
     if (episodes.length >= 8) break;
     if (summary.id === excludeId || !summary.has_package) continue;
@@ -572,10 +595,22 @@ function recentEpisodes(excludeId: string): { title: string; opening: string }[]
       const project = loadProject(summary.id);
       const title = String(project.package?.metadata?.title || "").trim().slice(0, 120);
       const opening = (String(project.package?.script || "").trim().match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] || "").trim().slice(0, 200);
-      if (title || opening) episodes.push({ title, opening });
+      const format = resolveFormat(project)?.name;
+      if (title || opening) episodes.push({ title, opening, ...(format ? { format } : {}) });
     } catch { /* An unreadable project is simply not listed. */ }
   }
   return episodes;
+}
+
+/** Channel formats of the latest other projects, newest first, for rotation. */
+function recentFormats(excludeId: string): string[] {
+  const formats: string[] = [];
+  for (const summary of listProjectSummaries()) {
+    if (formats.length >= CHANNEL_FORMATS.length * 2) break;
+    if (summary.id === excludeId) continue;
+    try { const format = resolveFormat(loadProject(summary.id)); if (format) formats.push(format.id); } catch { /* skipped */ }
+  }
+  return formats;
 }
 
 function effectNumber(value: unknown, fallback: number, label: string): number {
@@ -680,6 +715,8 @@ function normalizeBeats(beats: any[], requestedSeconds: number, focalPoints: any
       y: clampCoordinate(raw.y, clampCoordinate(fallback.y, 0.5)),
       zoom: clampZoom(raw.zoom, 1.8),
       edit_instruction: String(raw.edit_instruction || "zoom_in"),
+      // Only the whole-painting framing is recognised; other values are dropped.
+      framing: raw.framing === "whole" ? "whole" : undefined,
     });
   }
 
@@ -1149,6 +1186,14 @@ registerVoiceApi(app, {
 });
 registerStoryApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath });
 registerPresentationApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath });
+registerPublishApi(app, { loadProject, saveProject, projectDirectory: getProjectPath, runEngine: args => runLocalEngine(args) });
+registerVoiceLeadTrimApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath });
+const visualLayerDeps = { loadProject, saveProject, publicProject, projectDirectory: getProjectPath, runEngine: (args: string[]) => runLocalEngine(args),
+  engineAvailable: () => localEngineAvailable(), headline: (project: any) => resolveHeadline(project, storyPassages(project, Number(project.audio_duration) || 0)) };
+registerVisualLayersApi(app, visualLayerDeps);
+const musicSyncDeps = { loadProject, saveProject, publicProject, projectDirectory: getProjectPath, runEngine: (args: string[]) => runLocalEngine(args),
+  engineAvailable: () => localEngineAvailable(), ffmpegPath: () => process.env.ART_VIDEO_MEDIA_DIR ? path.join(process.env.ART_VIDEO_MEDIA_DIR, "ffmpeg.exe") : "ffmpeg" };
+registerMusicSyncApi(app, musicSyncDeps);
 registerPronunciationApi(app, { loadProject, saveProject, publicProject });
 registerVoiceCalibrationApi(app, { loadProject, projectDirectory: getProjectPath, configuration: () => ({ root: MYVOICE_DIRECTORY, voiceId: MYVOICE_VOICE_ID }) });
 const narrativeServices = registerNarrativeApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath,
@@ -1164,15 +1209,27 @@ registerExperimentApi(app, { loadProject, projectDirectory: getProjectPath,
 const workflowVoice = workflowVoiceServices({ configuration: () => ({ root: MYVOICE_DIRECTORY, voiceId: MYVOICE_VOICE_ID }),
   loadProject, saveProject, projectDirectory: getProjectPath });
 const workflows = new WorkflowRunner({ directory: path.join(DATA_DIR, "workflows"), loadProject, projectDirectory: getProjectPath,
-  cancelVoice: workflowVoice.cancel,
+  cancelVoice: workflowVoice.cancel, applyHookVariant,
   steps: [
     { id: "research", effect: "cloud", run: async ({ project }) => { if (!project.analysis?.result?.regions?.length) await researchProject(project.id, { ai_provider: project.ai_settings?.provider || "auto" }); } },
     { id: "brief", effect: "cloud", run: async ({ project }) => { await narrativeServices.prepareBrief(project.id, { params: { project_id: project.id }, body: {} }); } },
     { id: "script", effect: "cloud", run: async ({ project }) => { await narrativeServices.createScript(project.id, { params: { project_id: project.id }, body: {} }); } },
-    { id: "voice", effect: "idempotent-tts", run: workflowVoice.run },
+    // A hook variant first speaks only its new hook and splices it onto the approved take.
+    hookVariantStep({ voice: workflowVoice, loadProject, saveProject, projectDirectory: getProjectPath }),
+    { id: "voice", effect: "idempotent-tts", run: (context) => workflowVoice.run(context) },
     { id: "alignment", effect: "local", run: async ({ project }) => { await generateCaptionsHelper(project, { device: "cpu", edit_sync_mode: "hybrid" }); } },
-    { id: "preview", effect: "local", run: async ({ project }) => { await renderProject(project.id, { render_profile: "preview", fps: 30, burn_captions: true,
-      use_music: Boolean(project.music_filename), edit_sync_mode: "hybrid", add_outro: project.outro_settings?.enabled !== false }); } },
+    { id: "preview", effect: "local", run: async ({ project }) => {
+      const shorts = resolveShorts(project).enabled;
+      await renderProject(project.id, { render_profile: "preview", fps: 30, burn_captions: true, ...(shorts ? { caption_style: "kinetic" } : {}),
+        use_music: Boolean(project.music_filename), edit_sync_mode: "hybrid", add_outro: project.outro_settings?.enabled !== false });
+      // The review shows the local readiness checks next to the preview.
+      const rendered = loadProject(project.id);
+      if (rendered.render?.validated) {
+        rendered.render.retention_lint = retentionLint(rendered, { passages: storyPassages(rendered, Number(rendered.audio_duration) || 0),
+          useMusic: Boolean(rendered.render.music_used), burnCaptions: true });
+        saveProject(rendered);
+      }
+    } },
   ],
   accept: async (record, snapshot, directory, review) => {
     if (review?.script_reviewed !== true || review?.sources_reviewed !== true || (snapshot.audio_filename && review?.audio_auditioned !== true)) throw inputError("Review the script and sources, and listen to the complete preview voice before accepting this proposal.");
@@ -1212,6 +1269,15 @@ const workflows = new WorkflowRunner({ directory: path.join(DATA_DIR, "workflows
   },
 });
 registerWorkflowApi(app, workflows, publicProject);
+registerHookVariantApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath,
+  enqueue: (id, mode, requestId, options) => workflows.enqueue(id, mode, requestId, options), runs: (projectId) => workflows.all().filter(run => run.project_id === projectId),
+  upload: uploadHandler.single("file"), audioDuration: getAudioDuration });
+const evidencePackFor = async (project: any) => buildEvidencePack(project, await imageContext(project, getProjectPath(project.id)));
+registerChannelFormatApi(app, { loadProject, saveProject, publicProject, evidencePack: evidencePackFor, recentFormats });
+registerSeriesApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath, projectsDirectory: PROJECTS_DIR, evidencePack: evidencePackFor,
+  generate: (options, req) => generateUnifiedAI({ ...options, provider: normalizedProvider(req.body?.ai_provider || loadProject(req.params.project_id).ai_settings?.provider || "auto"),
+    customGeminiKey: req.geminiApiKey, customGroqKey: req.groqApiKey, openaiReasoningEffort: "low" }),
+  enqueueBatch: (ids, mode, batchId, options) => workflows.enqueueBatch(ids, mode, batchId, options), now: utcNow });
 app.post("/api/voice/providers/myvoice/preflight", async (req, res, next) => {
   if (myvoiceChecking) return res.status(409).json({ detail: "A MyVoice installation check is already running." });
   if (req.body.check_engines !== undefined && typeof req.body.check_engines !== "boolean") return next(inputError("check_engines must be a boolean."));
@@ -1418,7 +1484,8 @@ app.post("/api/projects/:project_id/music-library", (req, res, next) => {
 // POST /api/projects
 app.post("/api/projects", (req, res, next) => {
   try {
-    const { artist, artwork_title, requested_seconds, format, manual_notes, image_rights_confirmed } = req.body;
+    const { artist, artwork_title, requested_seconds, format, manual_notes, image_rights_confirmed, shorts_preset } = req.body;
+    if (shorts_preset !== undefined && typeof shorts_preset !== "boolean") throw inputError("Choose whether the new project uses the Shorts preset.");
     if ((artwork_title !== undefined && (typeof artwork_title !== "string" || artwork_title.length > 220))
       || (manual_notes !== undefined && (typeof manual_notes !== "string" || manual_notes.length > 15000))
       || (typeof artist === "string" && artist.length > 160)) throw inputError("Artist, title or editorial notes exceed the supported length or have an invalid type.");
@@ -1456,6 +1523,8 @@ app.post("/api/projects", (req, res, next) => {
       package: null,
       captions: null,
       render: null,
+      // Opt-in only: projects created without it keep the existing presentation.
+      ...(shorts_preset === true && format !== "horizontal" ? { presentation: shortsPresetPresentation() } : {}),
     };
 
     saveProject(project);
@@ -1795,6 +1864,7 @@ Return ONLY valid JSON with fields: visible_subjects (array of specific strings)
       resultAnalysis.local_engine = localAnalysis.engine;
       resultAnalysis.image_dimensions = localAnalysis.image;
       resultAnalysis.regions = localAnalysis.regions;
+      resultAnalysis.first_frame = localAnalysis.first_frame ?? null;
       resultAnalysis.focal_points = (localAnalysis.recommended_points || [])
         .filter((point: any) => point.region_id !== "region-overview")
         .map((point: any) => ({
@@ -2277,6 +2347,7 @@ async function refreshLocalRegions(project: any): Promise<void> {
   project.analysis.result.local_engine = localAnalysis.engine;
   project.analysis.result.image_dimensions = localAnalysis.image;
   project.analysis.result.regions = localAnalysis.regions;
+  project.analysis.result.first_frame = localAnalysis.first_frame ?? null;
   project.analysis.result.focal_points = (localAnalysis.recommended_points || [])
     .filter((point: any) => point.region_id !== "region-overview")
     .map((point: any) => ({
@@ -2363,13 +2434,7 @@ Return only ${includeEffects ? "shots and visual_effects" : "the shots"} JSON ma
 
 /** Story passages placed on the aligned voice, or none when they no longer match it. */
 function storyPassages(project: any, duration: number): { role: string; start: number; end: number; region_id: string }[] {
-  const beats = project.package?.story?.narrative_beats, words = project.captions?.words || [];
-  try {
-    const spans = narrativeWordSpans(beats, words);
-    return beats.map((beat: any, index: number) => ({ role: beat.role, region_id: beat.region_id,
-      start: index === 0 ? 0 : Math.round(Number(words[spans[index].start].start) * 100) / 100,
-      end: index === beats.length - 1 ? duration : Math.round(Number(words[spans[index + 1].start].start) * 100) / 100 }));
-  } catch { return []; }
+  return storyPassageTimes(project, duration);
 }
 
 function effectsNarration(project: any) {
@@ -2616,6 +2681,8 @@ async function planEditorialSequence(
   }
   if (!Array.isArray(result?.beats) || !result.beats.length) return null;
   project.package.visual_beats = normalizeBeats(result.beats, duration, project.analysis?.result?.focal_points || []);
+  const reveal = applyWholeReveal(project.package.visual_beats, project);
+  project.package.visual_beats = reveal.beats;
   project.editorial_timeline = result.timeline || [];
   project.editing_report = result.report || null;
   project.editorial_direction = directorPlan ? {
@@ -2664,10 +2731,19 @@ function captionPositionForInterval(project: any, start: number, end: number, re
   return overlapsLowerDetail ? "Top" : "Bottom";
 }
 
+/** Caption emphasis terms for this project: artist, title and verified region labels. */
+function projectEmphasisTerms(project: any) {
+  return emphasisTerms({ artist: project.artist || "", title: project.artwork_title || "",
+    labels: (project.analysis?.result?.regions || []).map((region: any) => region?.label).filter(Boolean) });
+}
+
 function buildWordEmphasisAss(project: any, width: number, height: number, options: any = {}): string | null {
   const words = project.captions?.words || [];
   const cues = project.captions?.cues || [];
-  if (!words.length && !cues.length) return null;
+  const duration = Number(project.audio_duration || project.requested_seconds || 0);
+  const headline = resolveHeadline(project, storyPassages(project, duration));
+  const burnCaptions = options.burn_captions !== false;
+  if ((!burnCaptions || (!words.length && !cues.length)) && !headline) return null;
   const safeZone = project.presentation?.captions?.safe_zone;
   const metrics = captionMetrics(width, height, String(options.caption_size || "medium"), safeZone);
   const { scale, fontSize, marginH, topMargin, bottomMargin } = metrics;
@@ -2675,29 +2751,52 @@ function buildWordEmphasisAss(project: any, width: number, height: number, optio
   const styleName = String(options.caption_style || "cinematic");
   const boxed = styleName === "boxed";
   const minimal = styleName === "minimal";
+  const kinetic = styleName === "kinetic";
   const borderStyle = boxed ? 3 : 1;
-  const outline = (boxed ? 10 : minimal ? 2.2 : 4.8) * scale;
-  const shadow = (boxed || minimal ? 0 : 1.6) * scale;
+  const outline = (boxed ? 10 : minimal ? 2.2 : kinetic ? 6 : 4.8) * scale;
+  const shadow = (boxed || minimal ? 0 : kinetic ? 2.2 : 1.6) * scale;
   const backColour = boxed ? "&H78000000" : "&H00000000";
   const style = (name: string, alignment: number, marginV: number) =>
     `Style: Caption${name},Segoe UI Semibold,${fontSize},&H00FFFFFF,&H005BD7FF,&HD8000000,${backColour},-1,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${alignment},${marginH},${marginH},${marginV},1`;
-  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nKerning: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n${style("Top", 8, topMargin)}\n${style("Middle", 5, 0)}\n${style("Bottom", 2, bottomMargin)}\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
-  const timeline = buildCaptionTimeline({ words, cues, width, height, size: String(options.caption_size || "medium"), safeZone });
-  const events = captionEvents(timeline).map(({ start, end, phrase, activeIndex }) => {
+  const headlineStyle = `Style: Headline,Segoe UI Semibold,${fontSize},&H00FFFFFF,&H005BD7FF,&H14000000,&H64000000,-1,0,0,0,100,100,0,0,1,${(5.4 * scale).toFixed(2)},${(2 * scale).toFixed(2)},8,${marginH},${marginH},0,1`;
+  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 2\nScaledBorderAndShadow: yes\nKerning: yes\nYCbCr Matrix: TV.709\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n${style("Top", 8, topMargin)}\n${style("Middle", 5, 0)}\n${style("Bottom", 2, bottomMargin)}\n${headlineStyle}\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
+  const timeline = burnCaptions ? buildCaptionTimeline({ words, cues, width, height, size: String(options.caption_size || "medium"), safeZone }) : [];
+  // Kinetic captions emphasise key words unless the Shorts preset turned it off (mirrors captionEmphasisOn in app.js).
+  const shorts = resolveShorts(project);
+  const emphasis = kinetic && !(shorts.enabled && !shorts.captions.emphasis) ? phraseEmphasis(timeline, projectEmphasisTerms(project)) : timeline.map(() => -1);
+  // While the headline is on screen it owns the top band; captions stay below it.
+  const positionFor = (phrase: any) => {
     const position = captionPositionForInterval(project, phrase.start, phrase.end, positionName);
+    return headline && position === "Top" && phrase.start < headline.end ? "Bottom" : position;
+  };
+  const pop = (factor: number) => `\\fscx${(KINETIC_POP.fromScale * factor * 100).toFixed(1)}\\fscy${(KINETIC_POP.fromScale * factor * 100).toFixed(1)}\\t(0,${KINETIC_POP.durationMs},\\fscx${(factor * 100).toFixed(1)}\\fscy${(factor * 100).toFixed(1)})`;
+  const phraseIndex = new Map(timeline.map((phrase: any, index: number) => [phrase, index]));
+  const sourceEvents = kinetic ? timeline.map((phrase: any) => ({ start: phrase.start, end: phrase.end, phrase, activeIndex: -1 })) : captionEvents(timeline);
+  const events = sourceEvents.map(({ start, end, phrase, activeIndex }: any) => {
+    const position = positionFor(phrase);
+    const emphasised = emphasis[phraseIndex.get(phrase) ?? -1] ?? -1;
     const text = phrase.lines.map((line: any) => phrase.words.slice(line.startWord, line.endWord).map((word: any, index: number) => {
-      const clean = assSafeText(word.word);
-      return line.startWord + index === activeIndex ? `{\\c&H005BD7FF&}${clean}{\\c&H00FFFFFF&}` : clean;
+      const clean = assSafeText(word.word), global = line.startWord + index;
+      if (kinetic) return global === emphasised ? `{${pop(EMPHASIS_STYLE.scale)}\\c${EMPHASIS_STYLE.assColor}}${clean}{${pop(1)}\\c&H00FFFFFF&}` : clean;
+      return global === activeIndex ? `{\\c&H005BD7FF&}${clean}{\\c&H00FFFFFF&}` : clean;
     }).join(" ")).join("\\N");
     const first = activeIndex <= 0;
     const last = activeIndex < 0 || activeIndex === phrase.words.length - 1;
     const fade = `{\\fad(${first ? 70 : 0},${last ? 70 : 0})}`;
-    return `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},Caption${position},,0,0,0,,${fade}{\\q2\\fs${phrase.fontSize.toFixed(2)}}${text}`;
+    return `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},Caption${position},,0,0,0,,${fade}{\\q2\\fs${phrase.fontSize.toFixed(2)}${kinetic ? pop(1) : ""}}${text}`;
   });
+  if (headline) {
+    const layout = headlineLayout(headline.text, width, height, String(options.caption_size || "medium"), safeZone);
+    const text = layout.lines.map((line: any) => assSafeText(line.text)).join("\\N");
+    const from = (HEADLINE_STYLE.fromScale * 100).toFixed(1);
+    events.push(`Dialogue: 2,${formatAssTimestamp(headline.start)},${formatAssTimestamp(headline.end)},Headline,,0,0,0,,{\\an8\\pos(${layout.centerX.toFixed(1)},${layout.top.toFixed(1)})\\q2\\fs${layout.fontSize.toFixed(2)}\\fad(${HEADLINE_STYLE.fadeInMs},${HEADLINE_STYLE.fadeOutMs})\\fscx${from}\\fscy${from}\\t(0,${HEADLINE_STYLE.popMs},\\fscx100\\fscy100)}${text}`);
+  }
+  if (!burnCaptions) return header + events.join("\n") + "\n";
   const overlayEvents = keywordEvents({ keywords: project.presentation?.captions?.keywords || [], words, duration: Number(project.audio_duration || project.requested_seconds || 60) })
+    .filter((event: any) => !headline || event.start >= headline.end)
     .map((event: any) => {
       const phrase = timeline.find((item: any) => event.start >= item.start && event.start < item.end) || event;
-      const captionSide = captionPositionForInterval(project, phrase.start, phrase.end, positionName);
+      const captionSide = positionFor(phrase);
       const overlaySide = captionSide === "Top" ? "Bottom" : "Top";
       return `Dialogue: 1,${formatAssTimestamp(event.start)},${formatAssTimestamp(event.end)},Caption${overlaySide},,0,0,0,,{\\fad(100,100)\\q2\\b1\\c&H005BD7FF&\\fs${Math.max(16, metrics.fontSize * .72).toFixed(2)}}${assSafeText(event.text)}`;
     });
@@ -2839,6 +2938,7 @@ async function generateCaptionsHelper(project: any, options: any = {}) {
           try {
             project.package.visual_beats = alignNarrativeCamera(project.package.story.narrative_beats, alignment.words || [], project.analysis?.result?.regions || [], alignedDuration, project.format, project.editing_settings?.camera_pacing,
               fullViewShare(project.analysis?.result?.image_dimensions, project.format));
+            project.package.visual_beats = applyWholeReveal(project.package.visual_beats, project).beats;
             project.editorial_source_beats = project.package.visual_beats.map((beat: any) => ({ ...beat }));
             project.editing_report = { ...preservedEditingReport(project.package.visual_beats, "hybrid"), planner: "evidence-narrative-word-alignment-v1" };
           } catch (error) { project.editing_warning = (error as Error).message; }
@@ -3171,14 +3271,28 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
     const musicPath = presentationAssets.music?.path || null;
     const useMusic = Boolean(musicPath);
     const burnCaptions = Boolean(options.burn_captions && project.captions);
+    const passageTimes = storyPassages(project, duration);
+    const headline = resolveHeadline(project, passageTimes);
+    // The on-screen headline is burned even when captions are not.
+    const burnOverlay = burnCaptions || Boolean(headline);
     let cameraQualityReport: any = null;
-    if (burnCaptions) {
-      const emphasisAss = buildWordEmphasisAss(project, width, height, options || {});
+    if (burnOverlay) {
+      const emphasisAss = buildWordEmphasisAss(project, width, height, { ...(options || {}), burn_captions: burnCaptions });
       if (emphasisAss) fs.writeFileSync(assPath, emphasisAss, "utf-8");
       else if (fs.existsSync(assPath)) fs.unlinkSync(assPath);
     }
 
     let soundMixReport: any = null;
+    let layerWarning: string | null = null;
+    // Beat-aware music: measured once per music file, then cuts, dip and fade follow it.
+    let musicSync: any = null, musicWarning: string | null = null;
+    if (useMusic && soundPolicy(project).music_sync === "beats") {
+      try {
+        const analysis = await ensureMusicAnalysis(project, musicSyncDeps, presentationAssets.music ? { path: musicPath!, sha256: presentationAssets.music.sha256 } : undefined);
+        if (analysis?.reliable) musicSync = { beats: analysis.beats, tempo_bpm: analysis.tempo_bpm, confidence: analysis.confidence, cutsMoved: [] };
+        else musicWarning = "The music has no reliable beat; cuts and fades keep their planned timing.";
+      } catch (error) { cancelled(); musicWarning = `The music's beat could not be measured: ${(error as Error).message}`; }
+    }
     if (fs.existsSync(imagePath) && fs.existsSync(audioPath)) {
       try {
         const filterParts: string[] = [];
@@ -3216,13 +3330,29 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
         const editorialPlan = managedPlanners.includes(String(project.editing_report?.planner || ""))
           ? { beats: preparedBeats, report: project.editing_report }
           : optimizeCameraBeats(preparedBeats, duration);
-        const finalBeats = editorialPlan.beats;
+        let finalBeats = editorialPlan.beats;
+        if (musicSync) {
+          const snapped = snapCutsToBeats(finalBeats, musicSync.beats, project.captions?.words || []);
+          finalBeats = snapped.beats; musicSync.cutsMoved = snapped.moved;
+        }
 
         const cameraFps = outputFps;
         let cameraInputPath = imagePath;
         if (localEngineAvailable()) {
           const cameraPlanPath = path.join(projDir, "camera-plan.json");
           const cameraSourcePath = path.join(projDir, "camera-source.mp4");
+          // Indicators and split screens are planned (or reused) for the current camera and voice.
+          let visualLayers: any = null;
+          try { visualLayers = (await ensureVisualLayers(project, visualLayerDeps)).layers; }
+          catch (error) { cancelled(); layerWarning = `Visual indicators were not added: ${(error as Error).message}`; }
+          // Experimental parallax: a depth map of this image, applied to wide, quiet shots only.
+          let parallax: any = null;
+          if (resolveVisual(project).parallax === "experimental") {
+            const indices = parallaxBeats(finalBeats);
+            try {
+              if (indices.length && presentationAssets.image_sha256) parallax = { depth_path: await ensureDepthMap(project, presentationAssets.image_sha256, { ...musicSyncDeps, modelsDirectory: () => path.join(DATA_DIR, "models") }), amplitude: PARALLAX_AMPLITUDE, beats: indices };
+            } catch (error) { cancelled(); layerWarning = [layerWarning, `The depth parallax was skipped: ${(error as Error).message}`].filter(Boolean).join(" "); }
+          }
           const cameraPlanContent = JSON.stringify({
             version: 5,
             camera_engine: "opencv-subpixel-camera-v5",
@@ -3233,6 +3363,7 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
             fps: cameraFps,
             duration,
             beats: finalBeats,
+            ...(finalBeats.some((beat: any) => beat.framing === "whole") ? { whole_backdrop: resolveShorts(project).whole_painting.backdrop } : {}),
             visual_effects: normalizeVisualEffects(
               project.package?.visual_effects || [], duration, project.analysis?.result?.regions || []
             ).map((effect: any) => ({
@@ -3240,6 +3371,8 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
               mask_path: path.join(projDir, effect.mask_filename),
               mask_modified_ms: fs.statSync(path.join(projDir, effect.mask_filename)).mtimeMs,
             })),
+            ...rendererLayers(project, visualLayers),
+            ...(parallax ? { parallax } : {}),
             outro: ending.renderer,
           }, null, 2);
           const previousPlan = fs.existsSync(cameraPlanPath) ? fs.readFileSync(cameraPlanPath, "utf-8") : "";
@@ -3277,16 +3410,16 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
             throw new Error("The sub-pixel camera renderer did not pass automatic motion QA.");
           }
           cameraInputPath = cameraSourcePath;
-          if (burnCaptions) filterParts.push("[0:v]setpts=PTS-STARTPTS[vcat]");
+          if (burnOverlay) filterParts.push("[0:v]setpts=PTS-STARTPTS[vcat]");
         } else {
           // Rendering starts only with the local engine present. A substitute
           // camera would differ from the previewed montage, so report its loss.
           throw inputError("The local media engine became unavailable during rendering. The previous export is preserved.", 503);
         }
 
-        let currentVideoStream = burnCaptions ? "[vcat]" : "0:v:0";
+        let currentVideoStream = burnOverlay ? "[vcat]" : "0:v:0";
 
-        if (burnCaptions && fs.existsSync(srtPath)) {
+        if (burnOverlay && (fs.existsSync(assPath) || (burnCaptions && fs.existsSync(srtPath)))) {
           const useAss = fs.existsSync(assPath);
           const escapedSrt = useAss ? "captions.ass" : "captions.srt";
           const isVertical = project.format === "vertical";
@@ -3345,6 +3478,20 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
           return { id, asset_id, start_seconds, source_start_seconds, duration_seconds, gain_db, kind, enabled, input_index: inputIndex };
         });
 
+        // Camera-motion sound effects are synthesized from the final shots.
+        const policy = soundPolicy(project);
+        let motionSfxInput: { input_index: number; report: any } | null = null;
+        const sfxPath = path.join(projDir, "motion-sfx.wav");
+        if (policy.motion_sfx !== "off") {
+          const sfxEvents = planMotionSfx({ beats: finalBeats, duration, mode: policy.motion_sfx, passages: passageTimes, loopEnding: ending.mode === "loop" });
+          if (sfxEvents.length) {
+            const track = motionSfxTrack(sfxEvents, totalDuration), temporary = path.join(projDir, `motion-sfx-${crypto.randomBytes(6).toString("hex")}.wav`);
+            try { fs.writeFileSync(temporary, track.wav); fs.renameSync(temporary, sfxPath); } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
+            motionSfxInput = { input_index: (musicPath ? 3 : 2) + accentInputs.length, report: motionSfxReport(policy.motion_sfx, sfxEvents, track.sha256) };
+            ffmpegInputs.push("-i", sfxPath);
+          }
+        }
+
         let audioStream = "[aout]";
         jobStage("Measuring voice loudness");
         const audioStat = fs.statSync(audioPath);
@@ -3357,7 +3504,8 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
         }
         const soundMix = buildSoundMix({ project, measurement: loudness, narrationDuration: duration, totalDuration,
           voiceSha256: presentationAssets.voice_sha256, imageSha256: presentationAssets.image_sha256,
-          musicAvailable: Boolean(musicPath), musicInputIndex: musicPath ? 2 : undefined, accents: accentInputs });
+          musicAvailable: Boolean(musicPath), musicInputIndex: musicPath ? 2 : undefined, accents: accentInputs, motionSfx: motionSfxInput,
+          musicSync: musicSync ? { ...musicSync, payoffStart: passageTimes.find(passage => passage.role === "payoff")?.start ?? null, loop: ending.mode === "loop" } : null });
         soundMixReport = soundMix.report;
         filterParts.push(...soundMix.filters);
 
@@ -3366,8 +3514,8 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
           "-filter_complex", filterParts.join(";"),
           "-map", currentVideoStream,
           "-map", audioStream,
-          "-c:v", burnCaptions ? "libx264" : "copy",
-          ...(burnCaptions ? ["-preset", previewRender ? "fast" : "medium", "-crf", "19", "-r", String(outputFps)] : []),
+          "-c:v", burnOverlay ? "libx264" : "copy",
+          ...(burnOverlay ? ["-preset", previewRender ? "fast" : "medium", "-crf", "19", "-r", String(outputFps)] : []),
           "-c:a", "aac",
           "-b:a", "192k",
           "-pix_fmt", "yuv420p",
@@ -3388,6 +3536,19 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
     const audioPresent = probe.streams?.some((stream: any) => stream.codec_type === "audio");
     if (!audioPresent || videoStream?.width !== width || videoStream?.height !== height || Math.abs(Number(probe.format?.duration) - totalDuration) > 0.25) throw new Error("Export validation failed: audio, dimensions or duration do not match the approved project.");
     await execFileAsync("ffmpeg", ["-v", "error", "-sseof", "-0.2", "-i", stagedVideo, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
+    // The level of the actual export is measured and reported, never certified.
+    let loudnessWarning: string | null = null;
+    if (soundMixReport) {
+      jobStage("Measuring exported loudness");
+      let measurement: any = null;
+      try {
+        const measured = await execFileAsync("ffmpeg", ["-hide_banner", "-nostats", "-i", stagedVideo, "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"]);
+        measurement = JSON.parse(extractJsonText(measured.stderr));
+      } catch { cancelled(); /* An unmeasurable export is reported as such. */ }
+      const checked = exportLoudness(soundMixReport.policy, measurement);
+      soundMixReport.output = checked.report; loudnessWarning = checked.warning;
+    }
+    const renderWarnings = [...(presentationAssets.warnings || []), ...(loudnessWarning ? [loudnessWarning] : []), ...(layerWarning ? [layerWarning] : []), ...(musicWarning ? [musicWarning] : [])];
     cancelled();
     fs.renameSync(stagedVideo, finalVideoPath);
     stagedVideo = null;
@@ -3408,9 +3569,12 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
       automatic_planning: editSyncMode === "regenerate" && Boolean(options.replan_edit),
     };
     project.outro_settings = { enabled: outroEnabled, mode: ending.mode, duration_seconds: outroDuration, channel: ending.channel };
-    project.presentation = { ...(project.presentation || {}), sound_report: soundMixReport, render_warnings: presentationAssets.warnings };
+    project.presentation = { ...(project.presentation || {}), sound_report: soundMixReport, render_warnings: renderWarnings };
 
     project.render = {
+      // Covers and publishing packs belong to exactly one export.
+      render_id: crypto.randomUUID(),
+      rendered_at: new Date().toISOString(),
       filename: productionContext() ? "preview-run.mp4" : "final.mp4",
       duration_seconds: totalDuration,
       narration_duration_seconds: duration,
@@ -3421,9 +3585,11 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
       profile: previewRender ? "preview" : "final",
       validated: true,
       captions_burned: burnCaptions,
+      headline: headline ? { text: headline.text, start_seconds: headline.start, end_seconds: headline.end, source: headline.source } : null,
+      whole_painting_shots: (project.package?.visual_beats || []).filter((beat: any) => beat.framing === "whole").length,
       music_used: Boolean(soundMixReport?.music_used),
       sound_mix_report: soundMixReport,
-      presentation_warnings: presentationAssets.warnings,
+      presentation_warnings: renderWarnings,
       note: ending.mode === "art_minds" ? "Rendered with the three-second Art Minds ending. Review before publication."
         : ending.mode === "none" ? "Rendered without an added ending. Review before publication."
         : `Rendered with the ${ending.mode === "loop" ? "return to opening" : "signature"} ending. Review before publication.`,
@@ -3457,7 +3623,9 @@ app.get("/api/projects/:project_id/files/:filename", (req, res) => {
 
   if (!allowedFiles.has(filename) && !/^effect-mask-[a-z0-9-]+\.png$/i.test(filename)
     && !/^voice-take-[a-f0-9-]{36}\.wav$/.test(filename)
-    && !/^audio-upload-[a-f0-9-]{36}\.(?:mp3|wav|m4a|aac|flac|ogg)$/.test(filename)) {
+    && !/^audio-upload-[a-f0-9-]{36}\.(?:mp3|wav|m4a|aac|flac|ogg)$/.test(filename)
+    && !/^voice-trimmed-[a-f0-9-]{36}\.wav$/.test(filename)
+    && !/^variant-hook-[a-f0-9-]{36}\.(?:mp3|wav|m4a|aac|flac|ogg)$/.test(filename)) {
     return res.status(404).json({ detail: "File not found" });
   }
 

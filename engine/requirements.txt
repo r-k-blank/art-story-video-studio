@@ -2,3 +2,5 @@ numpy>=1.26,<3
 opencv-contrib-python-headless>=4.10,<5
 Pillow>=10,<13
 faster-whisper>=1.1,<2
+# Already installed with faster-whisper; listed because the experimental depth parallax uses it directly.
+onnxruntime>=1.17,<2

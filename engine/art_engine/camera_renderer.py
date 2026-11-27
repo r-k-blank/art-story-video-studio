@@ -36,12 +36,24 @@ def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
-def _safe_pose(pose: dict[str, Any]) -> dict[str, float]:
+def _safe_pose(pose: dict[str, Any], min_zoom: float = 1.0) -> dict[str, float]:
     return {
         "x": _clamp(float(pose.get("x", 0.5)), 0.0, 1.0),
         "y": _clamp(float(pose.get("y", 0.5)), 0.0, 1.0),
-        "zoom": _clamp(float(pose.get("zoom", 1.0)), 1.0, 5.0),
+        "zoom": _clamp(float(pose.get("zoom", 1.0)), min_zoom, 5.0),
     }
+
+
+def contain_zoom(source_w: float, source_h: float, width: float, height: float) -> float:
+    """Zoom at which the whole painting fits inside the output frame.
+
+    Zoom 1 fills the frame (cover). Below 1 the bounded side of the painting
+    shrinks until it fits. Mirrors `containZoom` in camera-director.ts.
+    """
+    if source_w <= 0 or source_h <= 0 or width <= 0 or height <= 0:
+        return 1.0
+    target_aspect, source_aspect = width / height, source_w / source_h
+    return min(1.0, target_aspect / source_aspect, source_aspect / target_aspect)
 
 
 def _continuous_motion_beats(
@@ -177,6 +189,9 @@ def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]
     filled = np.zeros(frame_count, dtype=np.bool_)
     previous = {"x": 0.5, "y": 0.5, "zoom": 1.0}
     cut_frames: list[int] = []
+    # Only shots marked "whole" may go below zoom 1, to show the entire painting.
+    whole_zoom = _clamp(float(plan.get("minimum_zoom", 1.0)), 0.2, 1.0)
+    whole_shots = 0
 
     render_beats, motion_repairs = _continuous_motion_beats(beats, fps)
     for index, beat in render_beats:
@@ -195,9 +210,13 @@ def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]
         curve_control: dict[str, float] | None = None
         end_pose = _safe_pose(target)
         local_start = index == 0 or is_cut
-        if is_cut:
+        if local_start:
+            # A cut, and the opening, start on their own framing. Before the
+            # first shot there is no real framing to travel from, so the first
+            # frame shows the hook's subject instead of drifting in from the
+            # centre of the painting.
             start_pose = dict(target)
-            if index:
+            if is_cut and index:
                 cut_frames.append(start)
         # A path origin is an actual framing, not a Bezier handle. On a
         # continuous boundary, the current camera is the origin: never teleport
@@ -212,7 +231,18 @@ def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]
         if local_start and mode in {"guided_pan", "action_track"} and distinct_origin:
             start_pose = path_origin
 
-        if "hook_reveal" in mode:
+        if beat.get("framing") == "whole" and whole_zoom < 1.0 - 1e-6:
+            # Show the entire painting. A cut enters slightly closer and settles;
+            # a continuous boundary travels from the current framing. Two whole
+            # shots in a row keep moving with a gentle push.
+            whole_shots += 1
+            end_pose = {"x": 0.5, "y": 0.5, "zoom": whole_zoom}
+            if local_start:
+                start_pose = {"x": 0.5, "y": 0.5, "zoom": min(5.0, whole_zoom * 1.08)}
+            elif abs(start_pose["zoom"] - whole_zoom) < 0.01 and abs(start_pose["x"] - 0.5) + abs(start_pose["y"] - 0.5) < 0.01:
+                end_pose = {"x": 0.5, "y": 0.5, "zoom": whole_zoom * 1.035}
+            curve_control = None
+        elif "hook_reveal" in mode:
             fallback_hook_zoom = min(5.0, max(1.35, target["zoom"] * 1.16))
             start_pose = _safe_pose({
                 "x": beat.get("hook_x", target["x"]),
@@ -369,6 +399,8 @@ def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]
         "max_normalized_acceleration": round(float(smooth_acceleration.max(initial=0.0)), 8),
         "max_normalized_jerk": round(float(smooth_jerk.max(initial=0.0)), 8),
         "border_exposure_frames": None,
+        "whole_painting_shots": whole_shots,
+        "whole_painting_zoom": round(whole_zoom, 6),
     }
     return path, report
 
@@ -422,12 +454,48 @@ def _effect_envelope(effect: dict[str, Any], now: float) -> float:
     return _minimum_jerk(min((now - start) / fade, (end - now) / fade, 1.0))
 
 
+def _whole_affine(source_w: int, source_h: int, width: int, height: int,
+                  visible_w: float, visible_h: float, center_x: float, center_y: float) -> np.ndarray:
+    """Affine for zoom below 1: a side larger than the painting is centred.
+
+    Matches `_camera_affine` at zoom 1 within a quarter pixel (that one shrinks
+    by <0.1% to keep pixel centres inside), so travel into a whole shot is continuous.
+    """
+    sx, sy = visible_w / width, visible_h / height
+    half_w, half_h = (width - 1) * sx / 2, (height - 1) * sy / 2
+
+    def axis(centre: float, size: int, half: float) -> float:
+        if half * 2 >= size - 1:
+            return (size - 1) / 2
+        return _clamp(centre * size, half, size - 1 - half)
+
+    cx, cy = axis(center_x, source_w, half_w), axis(center_y, source_h, half_h)
+    return np.array([[sx, 0., cx - half_w], [0., sy, cy - half_h]], dtype=np.float64)
+
+
+def _whole_backdrop(image: np.ndarray, width: int, height: int, base_w: float, base_h: float, mode: str) -> np.ndarray:
+    """Background for whole-painting shots, derived only from the same image.
+
+    It is clearly a background: heavily blurred and darkened, or a neutral matte.
+    """
+    if mode == "matte":
+        return np.full((height, width, 3), (20, 18, 17), dtype=np.uint8)
+    source_h, source_w = image.shape[:2]
+    matrix = _camera_affine(source_w, source_h, width, height, base_w, base_h, .5, .5)
+    cover = cv2.warpAffine(image, matrix, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    small = cv2.resize(cover, (max(16, width // 8), max(16, height // 8)), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), sigmaX=max(1.0, width * 0.035 / 8), borderType=cv2.BORDER_REPLICATE)
+    blurred = cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
+    return np.clip(blurred.astype(np.float32) * 0.5, 0, 255).astype(np.uint8)
+
+
 def _apply_spotlights(
     frame: np.ndarray,
     matrix: np.ndarray,
     effects: list[dict[str, Any]],
     effect_masks: dict[str, np.ndarray],
     now: float,
+    coverage: np.ndarray | None = None,
 ) -> np.ndarray:
     """Composite color accents in one pass; overlaps preserve both subjects.
 
@@ -455,6 +523,8 @@ def _apply_spotlights(
         if feather > 0.0:
             sigma = max(0.1, feather * min(width, height) / 1080.0)
             transformed = cv2.GaussianBlur(transformed, (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REPLICATE)
+        if coverage is not None:
+            transformed *= coverage
         np.maximum(protection, transformed * (strength / envelope), out=protection)
         saturation = _clamp(_effect_number(effect, "background_saturation", 0.15), 0.0, 1.0)
         desaturation = max(desaturation, (1.0 - saturation) * strength)
@@ -465,6 +535,88 @@ def _apply_spotlights(
     result = original + (gray - original) * (outside * desaturation)
     result *= 1.0 - outside * darkness
     return np.clip(np.rint(result), 0, 255).astype(np.uint8)
+
+
+def _base_view(source_w: int, source_h: int, width: int, height: int) -> tuple[float, float]:
+    """Source width and height that zoom 1 shows (the cover fit of the output)."""
+    target_aspect = width / height
+    if source_w / source_h >= target_aspect:
+        return float(source_h) * target_aspect, float(source_h)
+    return float(source_w), float(source_w) / target_aspect
+
+
+def prepared_camera_plan(plan: dict[str, Any], source_w: int, source_h: int, width: int, height: int) -> tuple[dict[str, Any], bool]:
+    """The plan with the minimum zoom whole-painting shots need, and whether any exist."""
+    whole_requested = any(isinstance(beat, dict) and beat.get("framing") == "whole" for beat in plan.get("beats") or [])
+    if whole_requested:
+        plan = {**plan, "minimum_zoom": contain_zoom(source_w, source_h, width, height)}
+    return plan, whole_requested
+
+
+def camera_affine_function(source_w: int, source_h: int, width: int, height: int, whole_requested: bool):
+    """affine(x, y, zoom) -> (output-to-source affine, whole-painting frame?).
+
+    The geometry of every camera frame; the drawer and the visual-layer planner share it.
+    """
+    base_w, base_h = _base_view(source_w, source_h, width, height)
+
+    def affine(center_x: float, center_y: float, zoom: float) -> tuple[np.ndarray, bool]:
+        visible_w, visible_h = base_w / zoom, base_h / zoom
+        if zoom >= 1.0 - 1e-9 or not whole_requested:
+            return _camera_affine(source_w, source_h, width, height, visible_w, visible_h, center_x, center_y), False
+        return _whole_affine(source_w, source_h, width, height, visible_w, visible_h, center_x, center_y), True
+
+    return affine
+
+
+def camera_frame_drawer(image: np.ndarray, plan: dict[str, Any], width: int, height: int):
+    """Return (draw, plan): draw(x, y, zoom) gives the camera frame, its affine and,
+    for a whole-painting frame, the painting's coverage. The returned plan carries
+    the minimum zoom whole-painting shots need, so the path and the frames agree.
+    Video frames and cover frames both come from here, so a cover equals its video frame.
+    """
+    source_h, source_w = image.shape[:2]
+    base_w, base_h = _base_view(source_w, source_h, width, height)
+    plan, whole_requested = prepared_camera_plan(plan, source_w, source_h, width, height)
+    affine = camera_affine_function(source_w, source_h, width, height, whole_requested)
+    cache: dict[str, np.ndarray] = {}
+
+    def draw(center_x: float, center_y: float, zoom: float) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        matrix, whole = affine(center_x, center_y, zoom)
+        if not whole:
+            frame = cv2.warpAffine(image, matrix, (width, height), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+            return frame, matrix, None
+        if "backdrop" not in cache:
+            cache["backdrop"] = _whole_backdrop(image, width, height, base_w, base_h, str(plan.get("whole_backdrop") or "blurred"))
+            cache["coverage"] = np.full((source_h, source_w), 255, dtype=np.uint8)
+        painting = cv2.warpAffine(image, matrix, (width, height), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        coverage = cv2.warpAffine(cache["coverage"], matrix, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32) / 255.0
+        alpha = coverage[:, :, None]
+        frame = np.clip(np.rint(painting.astype(np.float32) * alpha + cache["backdrop"].astype(np.float32) * (1.0 - alpha)), 0, 255).astype(np.uint8)
+        return frame, matrix, coverage
+
+    return draw, plan
+
+
+def load_effect_masks(effects: list[dict[str, Any]], image: np.ndarray) -> dict[str, np.ndarray]:
+    source_h, source_w = image.shape[:2]
+    masks: dict[str, np.ndarray] = {}
+    for effect in effects:
+        mask_path = str(effect.get("mask_path") or "")
+        if not mask_path:
+            raise ValueError("A spotlight has no object mask. Build its mask or remove the spotlight before rendering.")
+        if mask_path not in masks:
+            loaded = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+            if loaded is None or not np.any(loaded) or np.all(loaded >= 254):
+                raise ValueError("A spotlight mask is missing or empty. Rebuild the object mask before rendering.")
+            if loaded.shape[:2] != image.shape[:2]:
+                mask_aspect = loaded.shape[1] / loaded.shape[0]
+                if abs(mask_aspect / (source_w / source_h) - 1.0) > 0.01:
+                    raise ValueError("A spotlight mask belongs to a different image shape. Rebuild it before rendering.")
+                loaded = cv2.resize(loaded, (source_w, source_h), interpolation=cv2.INTER_LINEAR)
+            masks[mask_path] = loaded
+    return masks
 
 
 def render_camera(
@@ -484,35 +636,23 @@ def render_camera(
     if image is None:
         raise ValueError(f"Could not decode image: {image_path}")
     source_h, source_w = image.shape[:2]
-    target_aspect = width / height
-    source_aspect = source_w / source_h
-    if source_aspect >= target_aspect:
-        base_h = float(source_h)
-        base_w = base_h * target_aspect
-    else:
-        base_w = float(source_w)
-        base_h = base_w / target_aspect
-
+    draw, plan = camera_frame_drawer(image, plan, width, height)
     camera_path, report = build_camera_path(plan)
+
     outro = dict(plan.get("outro") or {})
     outro_mode, outro_duration = _ending_configuration(outro)
     outro_enabled = outro_mode != "none"
     effects = list(plan.get("visual_effects") or [])
-    effect_masks: dict[str, np.ndarray] = {}
-    for effect in effects:
-        mask_path = str(effect.get("mask_path") or "")
-        if not mask_path:
-            raise ValueError("A spotlight has no object mask. Build its mask or remove the spotlight before rendering.")
-        if mask_path not in effect_masks:
-            loaded = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
-            if loaded is None or not np.any(loaded) or np.all(loaded >= 254):
-                raise ValueError("A spotlight mask is missing or empty. Rebuild the object mask before rendering.")
-            if loaded.shape[:2] != image.shape[:2]:
-                mask_aspect = loaded.shape[1] / loaded.shape[0]
-                if abs(mask_aspect / source_aspect - 1.0) > 0.01:
-                    raise ValueError("A spotlight mask belongs to a different image shape. Rebuild it before rendering.")
-                loaded = cv2.resize(loaded, (source_w, source_h), interpolation=cv2.INTER_LINEAR)
-            effect_masks[mask_path] = loaded
+    effect_masks = load_effect_masks(effects, image)
+    # Imported here: the layer planner itself builds on this module's camera path.
+    from .visual_layers import VisualLayerPainter
+    painter = VisualLayerPainter(image, plan, width, height)
+    layers_seconds = 0.0
+    from .parallax import ParallaxWarp
+    parallax = ParallaxWarp(plan, width, height, source_w, source_h)
+    if parallax:
+        whole = any(isinstance(beat, dict) and beat.get("framing") == "whole" for beat in plan.get("beats") or [])
+        parallax.qualify(camera_path, int(plan.get("fps", fps)), camera_affine_function(source_w, source_h, width, height, whole))
     command = [
         ffmpeg_path, "-hide_banner", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
@@ -534,6 +674,7 @@ def render_camera(
     error_reader = threading.Thread(target=drain_errors, daemon=True)
     error_reader.start()
     exposed_frames = 0
+    whole_frames = 0
     last_progress = 0.0
     total_frames = len(camera_path) + round(outro_duration * fps)
     def progress(frame: int, phase: str) -> None:
@@ -546,23 +687,26 @@ def render_camera(
         assert process.stdin is not None
         last_frame: np.ndarray | None = None
         for frame_index, (center_x, center_y, zoom) in enumerate(camera_path):
-            visible_w = base_w / zoom
-            visible_h = base_h / zoom
-            matrix = _camera_affine(source_w, source_h, width, height, visible_w, visible_h, center_x, center_y)
-            sx, sy = matrix[0, 0], matrix[1, 1]
-            left, top = matrix[0, 2], matrix[1, 2]
-            right = left + (width - 1) * sx
-            bottom = top + (height - 1) * sy
-            if left < -0.5 or top < -0.5 or right > source_w - 0.5 or bottom > source_h - 0.5:
-                exposed_frames += 1
-            frame = cv2.warpAffine(
-                image, matrix, (width, height),
-                flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP,
-                borderMode=cv2.BORDER_REPLICATE,
-            )
+            frame, matrix, coverage = draw(float(center_x), float(center_y), float(zoom))
+            if coverage is None:
+                sx, sy = matrix[0, 0], matrix[1, 1]
+                left, top = matrix[0, 2], matrix[1, 2]
+                right = left + (width - 1) * sx
+                bottom = top + (height - 1) * sy
+                if left < -0.5 or top < -0.5 or right > source_w - 0.5 or bottom > source_h - 0.5:
+                    exposed_frames += 1
+            else:
+                # A whole-painting frame shows the backdrop by design.
+                whole_frames += 1
             now = frame_index / fps
             if effects:
-                frame = _apply_spotlights(frame, matrix, effects, effect_masks, now)
+                frame = _apply_spotlights(frame, matrix, effects, effect_masks, now, coverage)
+            if parallax:
+                frame = parallax.apply(frame, matrix, now)
+            if painter:
+                layers_started = time.monotonic()
+                frame = painter.apply(frame, matrix, now)
+                layers_seconds += time.monotonic() - layers_started
             process.stdin.write(frame.tobytes())
             last_frame = frame
             progress(frame_index + 1, "Rendering camera")
@@ -578,8 +722,7 @@ def render_camera(
                     center_x = _lerp(float(origin[0]), float(destination[0]), ease)
                     center_y = _lerp(float(origin[1]), float(destination[1]), ease)
                     zoom = math.exp(_lerp(math.log(float(origin[2])), math.log(float(destination[2])), ease))
-                    matrix = _camera_affine(source_w, source_h, width, height, base_w / zoom, base_h / zoom, center_x, center_y)
-                    outro_frame = cv2.warpAffine(image, matrix, (width, height), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+                    outro_frame, _, _ = draw(center_x, center_y, zoom)
                     if t < .20:
                         blend = _minimum_jerk(t / .20)
                         outro_frame = cv2.addWeighted(last_frame, 1.0 - blend, outro_frame, blend, 0)
@@ -633,6 +776,7 @@ def render_camera(
     expected_samples = len({0, max(0, total_frames // 2), max(0, total_frames - 1)})
     report.update({
         "border_exposure_frames": exposed_frames,
+        "whole_painting_frames": whole_frames,
         "decoded_sample_frames": decoded_samples,
         "encoded_frames": encoded_frames,
         "encoded_fps": encoded_fps,
@@ -644,6 +788,9 @@ def render_camera(
         "source_height": source_h,
         "visual_effects": len(effects),
         "visual_effects_engine": "smooth-selective-color-v2",
+        "parallax": parallax.report(),
+        "visual_layers": {"engine": "visual-layers-v1", "indicators": len(painter.indicators), "splits": len(painter.splits),
+                          "frames": painter.drawn_frames, "render_seconds": round(layers_seconds, 2)},
         "outro_seconds": outro_duration,
         "ending_mode": outro_mode,
         "ending_starts_after_narration_seconds": duration,

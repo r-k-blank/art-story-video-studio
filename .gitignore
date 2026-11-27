@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 data/projects/
 data/cache/
+data/models/
 .env
 node_modules/
 dist/

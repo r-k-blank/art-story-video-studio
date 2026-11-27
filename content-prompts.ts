@@ -43,7 +43,7 @@ export const EVIDENCE_RULES = `EVIDENCE RULES
 - An interpretation is framed as a reading ("as if", "it feels like").
 - Never invent restoration, painting footage, biography, dialogue, thoughts, motives, hidden objects or events beyond the depicted moment.`;
 
-type Episode = { title?: string; opening?: string };
+type Episode = { title?: string; opening?: string; format?: string };
 /** The editor's own instructions for this project. They shape focus and tone. */
 export function editorialNotesBlock(notes: unknown): string {
   const text = typeof notes === "string" ? notes.trim().slice(0, 4000) : "";
@@ -51,7 +51,7 @@ export function editorialNotesBlock(notes: unknown): string {
 }
 /** Recent openings and titles of other projects, so the channel does not repeat one formula. */
 export function recentEpisodesBlock(episodes: unknown): string {
-  const rows = (Array.isArray(episodes) ? episodes : []).slice(0, 8).map((row: Episode) => [row?.title, row?.opening]
+  const rows = (Array.isArray(episodes) ? episodes : []).slice(0, 8).map((row: Episode) => [row?.title, row?.opening, row?.format ? `format: ${row.format}` : null]
     .filter(value => typeof value === "string" && value.trim()).map(value => String(value).trim().slice(0, 200)).join(" — ")).filter(Boolean);
   return rows.length ? `\nRECENT EPISODES ON THIS CHANNEL (do not reuse their openings, sentence patterns or title formulas):\n${rows.map(row => `- ${row}`).join("\n")}\n` : "";
 }

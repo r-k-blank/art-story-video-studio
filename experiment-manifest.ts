@@ -15,11 +15,24 @@ export const experimentMetrics = {
   shares: { label: "Shares", unit: "count" }, saves: { label: "Saves", unit: "count" },
   likes: { label: "Likes", unit: "count" }, comments: { label: "Comments", unit: "count" },
   retention_curve: { label: "Reported retention curve", unit: "percent" },
+  // Platform-specific signals (SH0-02). Instagram reports reach, sends and a skip
+  // rate; each row still carries its own definition and source.
+  reach: { label: "Accounts reached", unit: "count" },
+  non_follower_reach_share: { label: "Reach from non-followers", unit: "percent" },
+  sends: { label: "Sends (shared in messages)", unit: "count" },
+  shares_per_reach: { label: "Shares per reach", unit: "percent" },
+  skip_rate: { label: "Skip rate", unit: "percent" },
 } as const;
+/** Rates that may be derived from an explicit numerator and denominator. */
+const DERIVABLE = ["stayed_to_watch_rate", "completion_rate", "replay_rate", "shares_per_reach", "non_follower_reach_share", "skip_rate"];
+const AT_MOST_100 = ["completion_rate", "stayed_to_watch_rate", "non_follower_reach_share", "skip_rate"];
+export const VARIANT_ROLES = ["control", "variant"] as const;
 export type MetricName = keyof typeof experimentMetrics;
 export type MeasurementWindow = keyof typeof measurementWindows;
-export type ExperimentVariable = "hook" | "reveal" | "duration" | "voice" | "captions" | "mix" | "ending";
-export const experimentVariables: ExperimentVariable[] = ["hook", "reveal", "duration", "voice", "captions", "mix", "ending"];
+export type ExperimentVariable = "hook" | "reveal" | "duration" | "voice" | "captions" | "mix" | "ending" | "headline";
+export const experimentVariables: ExperimentVariable[] = ["hook", "reveal", "duration", "voice", "captions", "mix", "ending", "headline"];
+/** Factors that exports made before they existed did not record; their absence is not a missing control. */
+const OPTIONAL_FACTORS = new Set<ExperimentVariable>(["reveal", "headline"]);
 export const experimentHeuristics = {
   label: "Internal comparison heuristics; these are not platform rules or statistical proof.",
   minimum_matched_pairs: 3, minimum_denominator_per_publication: 100,
@@ -43,12 +56,14 @@ export type ExperimentManifest = {
     resolution: string | null; fps: number | null; metadata_sha256: string };
   story: { script_sha256: string | null; hook_text: string | null; hook_origin: "stored" | "first-sentence" | "unavailable";
     first_frame: any; reveal_seconds: number | null; reveal_origin: "stored" | "narrative-payoff-alignment" | "unavailable"; evidence_version: string | null };
-  voice: { take_id: string | null; reference_sha256: string | null; master_sha256: string | null; controls: any; manifest_sha256: string | null };
+  voice: { take_id: string | null; reference_sha256: string | null; master_sha256: string | null; controls: any; manifest_sha256: string | null;
+    /** Present only when the exported voice was derived from another file (a lead trim). */
+    derivation?: { kind: string | null; trim_seconds: number | null; source_sha256: string | null } };
   camera: { plan_sha256: string | null; beat_count: number; beats: { start: number; end: number; region: string | null }[] };
   captions: { burned: boolean | null; settings: any; alignment: string | null };
   mix: { music_used: boolean | null; music_sha256: string | null; settings: any };
   ending: { enabled: boolean | null; duration_seconds: number | null; settings: any };
-  factors: Record<ExperimentVariable, string | null>;
+  factors: Record<Exclude<ExperimentVariable, "headline">, string | null> & { headline?: string | null };
   controls: { image: string | null; camera_body: string | null; script_body: string | null; publishing: string | null; render_format: string | null };
   notes: string[];
 };
@@ -106,9 +121,14 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
       metadata_sha256: experimentHash(Object.fromEntries(["duration_seconds", "narration_duration_seconds", "outro_seconds", "resolution", "fps", "profile", "validated", "captions_burned", "music_used", "camera_engine"].map(key => [key, rendered[key] ?? null]))) },
     story: { script_sha256: script ? experimentHash(script) : null, hook_text: hook, hook_origin: hookOrigin,
       first_frame: first, reveal_seconds: reveal, reveal_origin: reveal == null ? "unavailable" : explicitReveal != null ? "stored" : "narrative-payoff-alignment",
-      evidence_version: text(project.evidence_pack?.version ?? project.story?.evidence_version, 80) },
+      evidence_version: text(project.evidence_pack?.version ?? project.story?.evidence_version, 80),
+      // Only a hook variant records this, so other manifests keep their hashes.
+      ...(project.hook_variant ? { hook_variant: { set_id: text(project.hook_variant.set_id, 40), hook_id: text(project.hook_variant.hook_id, 24),
+        control_hook_id: text(project.hook_variant.control_hook_id, 24), voice: text(project.hook_variant.splice?.method, 40) } } : {}) },
     voice: { take_id: text(project.voice_take_id, 80), reference_sha256: sha(project.voice_manifest?.reference_sha256 ?? options.voiceManifest?.voice?.reference_sha256),
-      master_sha256: assets.audio, controls: voiceControls, manifest_sha256: options.voiceManifest ? experimentHash(options.voiceManifest) : null },
+      master_sha256: assets.audio, controls: voiceControls, manifest_sha256: options.voiceManifest ? experimentHash(options.voiceManifest) : null,
+      ...(project.audio_derivation ? { derivation: { kind: text(project.audio_derivation.kind, 40), trim_seconds: number(project.audio_derivation.trim_seconds),
+        source_sha256: sha(project.audio_derivation.source?.sha256) } } : {}) },
     camera: { plan_sha256: beats.length ? experimentHash(beats) : null, beat_count: beats.length,
       beats: beats.map((beat: any) => ({ start: Number(beat.start_seconds) || 0, end: Number(beat.end_seconds) || 0, region: text(beat.region_id, 100) })) },
     captions: { burned, settings: captionSettings, alignment: text(project.captions?.method ?? project.captions?.alignment_method, 80) }, mix, ending,
@@ -116,7 +136,9 @@ export function buildExportManifest(project: any, options: { artifactHashes?: Pa
       reveal: reveal == null ? null : experimentHash(reveal), duration: duration == null ? null : experimentHash(duration),
       voice: voiceControls ? experimentHash({ reference: project.voice_manifest?.reference_sha256 ?? options.voiceManifest?.voice?.reference_sha256 ?? null, controls: voiceControls }) : null,
       captions: burned == null ? null : experimentHash({ burned, settings: captionSettings }),
-      mix: musicUsed == null ? null : experimentHash(mix), ending: ending.enabled == null ? null : experimentHash(ending) },
+      mix: musicUsed == null ? null : experimentHash(mix), ending: ending.enabled == null ? null : experimentHash(ending),
+      // The on-screen headline as burned into this export; null when the render did not record it.
+      headline: rendered.headline === undefined ? null : experimentHash(rendered.headline ? { text: text(rendered.headline.text, 120), start: number(rendered.headline.start_seconds), end: number(rendered.headline.end_seconds) } : null) },
     controls: { image: assets.image, camera_body: beats.length ? experimentHash(beats.slice(1)) : null,
       script_body: script && hook ? experimentHash(script.slice(hook.length).trim()) : null,
       publishing: project.package?.metadata ? experimentHash(project.package.metadata) : null,
@@ -178,11 +200,12 @@ export type Observation = {
   numerator: number | null; denominator: number | null; denominator_definition: string | null;
   measurement: "reported" | "derived"; formula: "numerator / denominator * 100" | null;
   series: { seconds: number; percent: number }[] | null;
+  trial_reel?: boolean | null; variant_role?: (typeof VARIANT_ROLES)[number] | null;
   provenance: { kind: "manual_json" | "manual_csv"; source: string; imported_at: string };
 };
 export type ImportMapping = { columns?: Record<string, string>; defaults?: Record<string, string | null> };
 const observationFields = ["variant_id", "platform", "publication_id", "pair_id", "published_at", "observed_at", "window", "metric", "value", "unit", "definition",
-  "numerator", "denominator", "denominator_definition", "measurement", "source", "series"];
+  "numerator", "denominator", "denominator_definition", "measurement", "source", "series", "trial_reel", "variant_role"];
 export const observationCsvTemplate = observationFields.join(",") + "\n";
 function csvRows(data: string): Record<string, string>[] {
   const records: string[][] = []; let row: string[] = [], cell = "", quoted = false, closed = false;
@@ -260,13 +283,16 @@ export function parseObservationImport(input: { format: "json" | "csv"; data: st
     if (!["reported", "derived"].includes(measurement)) throw inputError("measurement must be reported or derived.");
     let formula: Observation["formula"] = null;
     if (measurement === "derived") {
-      if (!["stayed_to_watch_rate", "completion_rate", "replay_rate"].includes(metric) || numerator == null || denominator == null || denominator <= 0 || !text(row.denominator_definition)) throw inputError("Derived rates require explicit numerator, positive denominator and its definition; APV cannot be converted into completion or replay.");
+      if (!DERIVABLE.includes(metric) || numerator == null || denominator == null || denominator <= 0 || !text(row.denominator_definition)) throw inputError("Derived rates require explicit numerator, positive denominator and its definition; APV cannot be converted into completion or replay.");
       const derived = numerator / denominator * 100;
       if (value != null && Math.abs(value - derived) > .01) throw inputError("The derived value disagrees with its numerator and denominator.");
       value = derived; formula = "numerator / denominator * 100";
     }
     if (unit === "count" && value != null && !Number.isSafeInteger(value)) throw inputError("Count metrics must be whole numbers.");
-    if (["completion_rate", "stayed_to_watch_rate"].includes(metric) && value != null && value > 100) throw inputError("This percentage cannot exceed 100.");
+    if (AT_MOST_100.includes(metric) && value != null && value > 100) throw inputError("This percentage cannot exceed 100.");
+    const trialReel = row.trial_reel == null ? null : row.trial_reel === true || row.trial_reel === "true" ? true : row.trial_reel === false || row.trial_reel === "false" ? false : undefined;
+    if (trialReel === undefined) throw inputError(`Row ${index + 1}: trial_reel must be true, false or empty.`);
+    if (row.variant_role != null && !VARIANT_ROLES.includes(row.variant_role)) throw inputError(`Row ${index + 1}: variant_role must be control, variant or empty.`);
     if (unit === "percent" && value != null && value > 1000) throw inputError("The reported percentage exceeds the inspection limit.");
     if (metric === "average_view_duration_seconds" && value != null && value > 7200) throw inputError("The reported average duration exceeds the inspection limit.");
     if (denominator === 0 && value != null && unit !== "count") throw inputError("A rate cannot have a zero denominator.");
@@ -290,6 +316,7 @@ export function parseObservationImport(input: { format: "json" | "csv"; data: st
       published_at: published, observed_at: observed, age_hours: age, window: row.window, metric, unit, value,
       definition: text(row.definition, 1000)!, numerator, denominator, denominator_definition: text(row.denominator_definition, 1000),
       measurement, formula, series,
+      ...(trialReel !== null ? { trial_reel: trialReel } : {}), ...(row.variant_role != null ? { variant_role: row.variant_role } : {}),
       provenance: { kind: input.format === "csv" ? "manual_csv" : "manual_json", source: text(row.source, 1000)!, imported_at: now.toISOString() },
     };
     const identity = [observation.variant_id, observation.platform, observation.publication_id, observation.window,
@@ -337,8 +364,8 @@ export function compareVariants(manifests: ExperimentManifest[], observations: O
     if (field === request.variable) {
       if (left.factors[field] == null || right.factors[field] == null) missing.push(`The changed ${field} was not recorded.`);
       else if (left.factors[field] === right.factors[field]) confounds.push(`The selected ${field} did not change.`);
-    } else if (left.factors[field] == null || right.factors[field] == null) {
-      if (field !== "reveal") missing.push(`Unrecorded control: ${field}.`);
+    } else if (left.factors[field as keyof typeof left.factors] == null || right.factors[field as keyof typeof right.factors] == null) {
+      if (!OPTIONAL_FACTORS.has(field)) missing.push(`Unrecorded control: ${field}.`);
     } else if (left.factors[field] !== right.factors[field]) confounds.push(`The ${field} also differs.`);
   }
   const leftDuration = left.render.duration_seconds, rightDuration = right.render.duration_seconds;

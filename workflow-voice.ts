@@ -33,14 +33,17 @@ export function workflowVoiceServices(deps: Dependencies) {
   const media = deps.mediaFactory ? deps.mediaFactory({ ...deps, verifySource }) : new VoiceMediaStore({ ...deps, verifySource });
   const wait = deps.waitForPoll ?? pause;
   return {
-    async run({ record, project, signal, checkpoint }: any) {
-      if (record.mode === "approved-continuation" && project.audio_filename
+    /** `slot` names the durable operation record: a hook variant synthesizes its
+     * new hook in its own slot, so the run's full-voice slot stays free. */
+    async run({ record, project, signal, checkpoint }: any, slot: "voice_operation" | "variant_hook_operation" = "voice_operation") {
+      if (slot === "voice_operation" && record.mode === "approved-continuation" && project.audio_filename
         && (!project.voice_manifest || (project.voice_manifest.script_sha256 === voiceTextSHA256(project.package?.script || "")
           && pronunciationCurrent(project, project.voice_manifest.pronunciation)))) return;
       if (typeof project.package?.script !== "string" || !project.package.script.trim() || Array.from(project.package.script).length > 2000) throw inputError("Edit the complete draft to fit the 2,000-character voice limit; it will not be truncated.");
       if (project.package.script !== project.package.script.trim()) throw inputError("Remove leading and trailing whitespace from the complete script before local voice planning.");
       const pronunciation = preparePronunciation(project.package.script, project.pronunciation?.entries ?? []);
-      const config = { ...deps.configuration() }; let operation = record.voice_operation;
+      const config = { ...deps.configuration() }; let operation = record[slot];
+      const variantVoice = project.hook_variant?.control?.voice_request as { seed?: number | null; speed?: number | null } | undefined;
       if (operation && (voiceTextSHA256(project.package.script) !== operation.script_sha256 || !pronunciationCurrent(project, operation.pronunciation)
         || config.root !== operation.configuration.root || config.voiceId !== operation.configuration.voiceId
         || operation.payload?.text !== pronunciation.spoken_text || operation.payload?.voice_id !== config.voiceId || operation.payload?.engine !== "indextts"
@@ -68,11 +71,13 @@ export function workflowVoiceServices(deps: Dependencies) {
           submission_attempted: false,
           created_at: new Date().toISOString(), provenance: { catalog_sha256: status.catalog_sha256 },
           payload: { external_request_id: `studio:${project.id}:${operationId}`, text: pronunciation.spoken_text, voice_id: status.voice.id,
-            engine: "indextts", direction_mode: plan.mode, paragraphs: plan.paragraphs, plan_source: plan.source, speed: 1, cleanup: false, seed: randomInt(2 ** 31) } };
+            engine: "indextts", direction_mode: plan.mode, paragraphs: plan.paragraphs, plan_source: plan.source,
+            // A hook variant keeps the approved take's seed and speed, so only the words change.
+            speed: variantVoice?.speed ?? 1, cleanup: false, seed: variantVoice?.seed ?? randomInt(2 ** 31) } };
         operation.provenance = await verifySource(operation, signal);
         if (operation.provenance.catalog_sha256 !== status.catalog_sha256) throw inputError("The native voice catalog changed during planning. Prepare a new production run.", 409);
         operation.payload_sha256 = myVoiceRequestPayloadSHA256(JSON.stringify(operation.payload));
-        record.voice_operation = operation; checkpoint(); // Exact intent is durable before submit.
+        record[slot] = operation; checkpoint(); // Exact intent is durable before submit.
       }
       const provider = expected(operation);
       if (!operation.job) {
@@ -102,7 +107,10 @@ export function workflowVoiceServices(deps: Dependencies) {
       await media.stageForPreview(project.id, operation.take_id, { signal });
     },
     async cancel(record: any) {
-      const operation = record.voice_operation;
+      // A hook variant may be synthesizing its new hook in its own slot.
+      const pending = (op: any) => op && (!op.job ? op.submission_attempted !== false : ["queued", "running", "cancel_requested"].includes(op.job.status));
+      const slot = !pending(record.voice_operation) && pending(record.variant_hook_operation) ? "variant_hook_operation" : "voice_operation";
+      const operation = record[slot];
       if (operation && !operation.job && operation.submission_attempted !== false) throw inputError("Synthesis submission is uncertain. Its exact saved intent must be reconciled in MyVoice; cancellation is unconfirmed.", 409);
       if (!operation?.job || !["queued", "running", "cancel_requested"].includes(operation.job.status)) return;
       const provider = expected(operation), signal = AbortSignal.timeout(45000);
@@ -110,7 +118,7 @@ export function workflowVoiceServices(deps: Dependencies) {
       while (job.status === "cancel_requested" || job.status === "running") { await wait(signal); job = await provider.job(job.id, signal); }
       if (!["cancelled", "completed", "failed"].includes(job.status)) throw inputError("Native synthesis cancellation could not be confirmed. Inspect the saved MyVoice job.", 409);
       if (!voiceJobMatchesIntent(job, operation)) throw inputError("The native job identity changed during cancellation.", 409);
-      return { job };
+      return { job, slot };
     },
   };
 }

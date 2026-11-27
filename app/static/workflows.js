@@ -1,7 +1,7 @@
 export function mountWorkflows(host, { api, getProject, onAccepted }) {
   const panel = document.createElement('section'); panel.className = 'panel'; panel.id = 'workflows-panel'; panel.hidden = true;
   panel.innerHTML = `<div class="section-heading"><div><h2>Production runs</h2></div><p>Generate an isolated proposal, review it once and accept it as a new project. The current project stays available.</p></div>
-    <div class="action-row"><select data-role="mode" aria-label="Production mode"><option value="auto-draft">AutoDraft · image to preview</option><option value="approved-continuation">Continue approved script</option><option value="guided">Guided · prepare story first</option></select><button type="button" data-action="start">Start production run</button><button type="button" data-action="refresh">Refresh runs</button></div>
+    <div class="action-row"><select data-role="mode" aria-label="Production mode"><option value="auto-draft">AutoDraft · image to preview</option><option value="approved-continuation">Continue approved script</option><option value="guided">Guided · prepare story first</option></select><label class="checkbox" title="30–45 s, detailed pacing, on-screen headline, kinetic captions, whole-painting reveal and a return-to-opening loop. Applied to the run only; this project is unchanged."><input type="checkbox" data-role="shorts" /> Shorts / Reels preset</label><button type="button" data-action="start">Start production run</button><button type="button" data-action="refresh">Refresh runs</button></div>
     <p data-role="status" class="hint" role="status"></p><div class="action-row"><button type="button" data-action="queue-toggle">Pause after current run</button></div><p data-role="queue-status" class="hint" role="status"></p><details><summary>Shared queue order</summary><p data-role="queue-count" class="hint"></p><ol data-role="queue-list"></ol></details><p data-role="storage" class="hint"></p>
     <details><summary>Review preview archive storage</summary><p class="hint">Inspect sizes before deleting. Cleanup is always manual; accepted projects are stored separately and remain available.</p><div class="action-row"><button type="button" data-action="archive-refresh">Inspect archive sizes</button><button type="button" data-action="archive-delete" disabled>Delete selected archives</button></div><p data-role="archive-status" class="hint" role="status"></p><ul data-role="archive-list"></ul></details><div data-role="runs"></div>
     <details><summary>Queue several projects</summary><p class="hint">One shared production queue. Local voice jobs also share the GPU with MyVoice. A saved batch ID makes a retry safe if the response is interrupted.</p><div data-role="batch-projects"></div><p data-role="batch-status" class="hint" role="status"></p><ul data-role="batch-results"></ul><div class="action-row"><button type="button" data-action="batch">Queue selected projects</button><button type="button" data-action="batch-reset" hidden>Choose a different batch</button></div></details>
@@ -14,7 +14,8 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
       if (value && typeof value.batch_id === 'string' && Array.isArray(value.project_ids)
         && value.project_ids.length > 0 && value.project_ids.length <= 10
         && value.project_ids.every(id => /^[a-f0-9]{32}$/.test(id))
-        && ['guided', 'auto-draft', 'approved-continuation'].includes(value.mode)) return value;
+        && ['guided', 'auto-draft', 'approved-continuation'].includes(value.mode)
+        && (value.shorts === undefined || typeof value.shorts === 'boolean')) return value;
     } catch {}
     return null;
   };
@@ -40,6 +41,14 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
         try { const url = new URL(source.url); if (url.protocol === 'https:') { const link = el('a', ' Source', item); link.href = url.href; link.target = '_blank'; link.rel = 'noreferrer'; } } catch {}
       }
       if (result.proposal.render?.validated) { const video = el('video', null, target); video.controls = true; video.preload = 'metadata'; video.style.maxHeight = '400px'; video.src = `${base()}/${run.id}/preview`; }
+      const lint = result.proposal.render?.retention_lint;
+      if (lint) {
+        el('h4', `Shorts readiness · ${lint.summary?.warnings || 0} to review, ${lint.summary?.notes || 0} notes`, target);
+        const findings = el('ul', null, target); findings.className = 'readiness-list';
+        for (const finding of lint.findings || []) { const item = el('li', null, findings); item.className = `readiness-${finding.severity}`; el('span', `${Number.isFinite(finding.start_seconds) ? `${finding.start_seconds.toFixed(1)} s · ` : ''}${finding.message}`, item); }
+        if (!(lint.findings || []).length) el('li', 'No timing, loop or framing risks found by the local checks.', findings).className = 'readiness-ok';
+        el('p', lint.heuristic || '', target).className = 'hint';
+      }
       const label = el('label', null, target); label.className = 'checkbox'; const checked = el('input', null, label); checked.type = 'checkbox';
       label.append(document.createTextNode('I reviewed the complete script and supporting sources, and listened to the preview voice when present.'));
       const accept = el('button', 'Accept as a new project', target); accept.type = 'button'; accept.disabled = true; checked.onchange = () => { accept.disabled = !checked.checked; };
@@ -49,7 +58,8 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
   async function refresh() {
     clearTimeout(local.timer); const project = getProject(); panel.hidden = !project;
     if (!project) { local.controller?.abort(); local.projectId = null; local.epoch++; return; }
-    if (local.projectId !== project.id) { local.projectId = project.id; local.epoch++; local.controller?.abort(); local.controller = new AbortController(); $('[data-role="review"]').hidden = true; }
+    if (local.projectId !== project.id) { local.projectId = project.id; local.epoch++; local.controller?.abort(); local.controller = new AbortController(); $('[data-role="review"]').hidden = true;
+      $('[data-role="shorts"]').checked = project.presentation?.shorts?.enabled === true; syncShorts(); }
     const id = project.id, epoch = local.epoch;
     try {
       const result = await api(`${base()}`, { signal: local.controller.signal }); if (id !== getProject()?.id || epoch !== local.epoch) return;
@@ -66,7 +76,7 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
       for (const [index, run] of queued.entries()) el('li', `${run.state === 'running' ? 'Active' : `Position ${index + 1}`} · ${run.mode} · project ${run.project_id.slice(0, 8)} · ${run.id}`, queueList);
       const list = $('[data-role="runs"]'); list.replaceChildren();
       for (const run of [...result.runs].reverse()) {
-        const card = el('article', null, list); card.className = 'result-card'; el('strong', `${run.mode} · ${run.state}`, card);
+        const card = el('article', null, list); card.className = 'result-card'; el('strong', `${run.mode}${run.options?.shorts ? ' · Shorts preset' : ''} · ${run.state}`, card);
         el('p', run.steps.map(s => `${s.id}: ${s.state}`).join(' → '), card); if (run.error) el('p', run.error, card);
         const buttons = el('div', null, card); buttons.className = 'action-row';
         const button = (title, callback) => { const item = el('button', title, buttons); item.type = 'button'; item.onclick = callback; };
@@ -83,7 +93,12 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
       if (result.runs.some(r => ['queued', 'running'].includes(r.state))) local.timer = setTimeout(refresh, 2500);
     } catch (error) { if (error.name !== 'AbortError' && id === getProject()?.id) message(error.message); }
   }
-  $('[data-action="start"]').onclick = () => action(base(), { mode: $('[data-role="mode"]').value });
+  // The preset needs a rendered preview (not Guided) and a vertical project.
+  function shortsAllowed() { return $('[data-role="mode"]').value !== 'guided' && getProject()?.format !== 'horizontal'; }
+  function syncShorts() { const field = $('[data-role="shorts"]'); field.disabled = !shortsAllowed(); }
+  $('[data-role="mode"]').addEventListener('change', syncShorts);
+  const shortsRequested = () => shortsAllowed() && $('[data-role="shorts"]').checked;
+  $('[data-action="start"]').onclick = () => action(base(), { mode: $('[data-role="mode"]').value, ...(shortsRequested() ? { shorts: true } : {}) });
   $('[data-action="refresh"]').onclick = refresh;
   $('[data-action="queue-toggle"]').onclick = () => action(`/api/workflows/queue/${local.queuePaused ? 'resume' : 'pause'}`);
   async function inspectArchives() {
@@ -152,7 +167,7 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
       const inputs = [...batch.querySelectorAll('input:checked')], ids = inputs.map(input => input.value);
       if (!ids.length) { $('[data-role="batch-status"]').textContent = 'Select at least one project first.'; return; }
       const projects = new Map([...batch.querySelectorAll('label')].map(label => [label.querySelector('input')?.value, label.textContent.trim()]));
-      local.pendingBatch = { batch_id: crypto.randomUUID(), project_ids: ids, mode: $('[data-role="mode"]').value,
+      local.pendingBatch = { batch_id: crypto.randomUUID(), project_ids: ids, mode: $('[data-role="mode"]').value, ...($('[data-role="mode"]').value !== 'guided' && $('[data-role="shorts"]').checked ? { shorts: true } : {}),
         labels: Object.fromEntries(ids.map(id => [id, projects.get(id) || id.slice(0, 8)])), confirmed: false };
       try { localStorage.setItem(BATCH_KEY, JSON.stringify(local.pendingBatch)); }
       catch { local.pendingBatch = null; $('[data-role="batch-status"]').textContent = 'The batch ID could not be saved locally, so nothing was queued. Free local storage and try again.'; return; }
@@ -160,7 +175,7 @@ export function mountWorkflows(host, { api, getProject, onAccepted }) {
     const request = local.pendingBatch; button.disabled = true;
     try {
       const response = await api('/api/workflows/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_ids: request.project_ids, mode: request.mode, batch_id: request.batch_id }) });
+        body: JSON.stringify({ project_ids: request.project_ids, mode: request.mode, batch_id: request.batch_id, ...(request.shorts ? { shorts: true } : {}) }) });
       if (!Array.isArray(response?.results) || response.results.length !== request.project_ids.length
         || response.results.some((result, index) => result?.project_id !== request.project_ids[index]
           || (result.run == null && typeof result.error !== 'string'))) throw new Error('The server returned an incomplete batch receipt.');

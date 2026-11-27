@@ -79,6 +79,94 @@ Subtitrările afișează cel mult 3 cuvinte simultan în portret sau 4 în peisa
 
 Pentru un proiect existent, instalează versiunea nouă, apasă **Regenerate camera plan**, verifică previzualizarea, apoi randează din nou cu **Burn captions into MP4** activ. Nu este necesar să rescrii manual subtitrările pentru a obține afișarea compactă.
 
+## Presetul Shorts / Reels și efectele sonore de cameră
+
+**Presetul Shorts / Reels** se alege la crearea unui proiect vertical (opțiunea este bifată implicit în formular). Proiectele existente și cele create fără el își păstrează prezentarea. Fiecare alegere se poate schimba ulterior în **Presentation & sound → Shorts / Reels**. Presetul activează:
+- **titlul pe ecran** peste hook: textul tău sau, dacă lași câmpul gol, titlul de publicare salvat. Are 2–8 cuvinte și cel mult 48 de caractere, fără clickbait, hashtaguri sau „secret/mystery”. Apare din primul cadru până după prima propoziție (sau până la întorsătură, dacă alegi această variantă). Cât este vizibil, subtitrările rămân jos;
+- **subtitrările „Kinetic (Shorts)”**: fiecare frază intră cu o scurtă animație de 90 ms, iar un cuvânt important (artistul, titlul sau un detaliu numit din regiunile verificate) este evidențiat cel mult o dată la 2,5 s. Textul rămâne literal, iar SRT-ul complet nu se schimbă;
+- **tabloul întreg la final**: la regenerarea camerei, ultimul cadru se deschide spre întreaga operă, așezată pe un fundal estompat și întunecat din aceeași imagine (sau pe un fundal mat). În 9:16, un tablou aproape pătrat nu era văzut niciodată complet. Cadrul nu este niciodată primul, ocupă cel mult circa 20% din durată, iar culorile operei rămân cele din randarea obișnuită. Bifa **Whole painting** de la fiecare secvență permite și alegerea manuală;
+- **finalul cu revenire la început** (1,5 s), în locul cardului Art Minds de 3 s, și **zona sigură comună** pentru Shorts, Reels și TikTok. Preseturile pe platformă sunt puncte de pornire editabile, nu garanții;
+- **nivelul „Shorts/Reels mobile”** (în **Presentation & sound → Loudness**): o amplificare statică, măsurată, a vocii spre −14 LUFS integrat, sub un plafon de −1 dBTP, iar mixul trece printr-un limitator la −1,5 dBFS. Este o practică uzuală pentru redarea pe telefon, nu o regulă publicată a platformelor. Amplificarea rămâne între −6 și +6 dB și nu depășește plafonul, așa că o voce foarte încetă sau cu vârfuri mari poate rămâne sub țintă. Varianta **Custom voice level** păstrează comportamentul de dinainte.
+
+Fiecare export își **măsoară nivelul real** (EBU R128, cu FFmpeg) după codare: loudness integrat, vârful real (true peak) și intervalul de loudness apar în **Sound and ending details**. Cu presetul mobil, un rezultat în afara a ±1 LU de −14 LUFS sau peste −1 dBTP apare ca avertisment. Valoarea este o măsurătoare, nu o certificare.
+
+**Efectele sonore de cameră** (`None` / `Subtle` / `Expressive`, în secțiunea de sunet) sunt sintetizate local și determinist din planul camerei. Nu folosesc fișiere audio străine, licențe sau descărcări. Tipurile de sunet:
+- un whoosh la tăieturi;
+- un swish pe deplasările lungi și la revenirea pentru buclă;
+- un riser care se termină pe întorsătura poveștii;
+- un shimmer discret la apariția tabloului întreg;
+- un impact jos și foarte încet la primul cadru.
+
+Nu se adaugă sunete de pensulă sau de atelier care ar sugera filmarea pictării. Bugetul: în modul Subtle, cel mult 7 efecte pe minut și cel puțin 4,5 s între ele; în modul Expressive, 11 pe minut și cel puțin 2,8 s. **Listen to camera sounds** redă doar efectele planificate pentru setările salvate, fără voce. Raportul mixului din export listează fiecare efect, cu motivul lui și hashul pistei.
+
+**Liniștea de la începutul vocii.** Dacă vocea aliniată începe după 0,25 s, cardul **Voice-over** propune **Trim leading silence**. Studio taie doar când două semnale independente confirmă liniștea: primul cuvânt aliniat și liniștea măsurată în fișier (sub −40 dB). Taie până la cel mai devreme dintre ele și lasă 60 ms înaintea cuvântului, ca să nu atingă începutul lui. Rezultatul este o copie WAV nouă, cu un fade-in de 10 ms; vocea originală, fie încărcată, fie un take MyVoice, rămâne neschimbată. Copia se folosește doar după ce o asculți și apeși **Use trimmed voice and align again**. Atunci subtitrările se realiniază, iar proiectul păstrează proveniența: fișierul sursă, hashul lui și cât s-a tăiat. Dacă începutul nu e cu adevărat liniștit sau alinierea aparține altui fișier, Studio refuză tăierea și spune de ce.
+
+**Primul cadru.** Camera pornește pe propria încadrare a primului cadru și e deja în mișcare de la primul frame. Nu mai vine din centrul tabloului, cum făcea înainte reîncadrarea continuă. Dacă o revelare de hook ar porni atât de aproape încât ar tăia subiectul, planificatorul o pornește mai larg, sau o transformă într-o apropiere când nu mai rămâne loc de revelare. Corecția apare la reparațiile automate. La fiecare hook, lângă scorurile editoriale, apare un **scor al primului cadru** (0–100), măsurat local în decupajul 9:16 real. Ia în calcul atracția vizuală față de restul tabloului, contrastul, cât din cadru ocupă subiectul, o față și dacă subiectul e complet în cadru. Scorul este informativ și nu alege singur hook-ul. Apare după o nouă analiză a imaginii.
+
+**Shorts readiness** (în pasul 4) verifică local: începutul vocii, lungimea primei propoziții, prima descoperire, pauzele și liniștea de la final, poziția întorsăturii, durata payoff-ului, porțiunile fără schimbare vizuală, lipsa tabloului întreg, cardul care rupe bucla, durata unui Short, riscul Content ID pentru clipurile de peste un minut cu muzică, subtitrările dezactivate și titlul care ar putea acoperi subiectul. Pragurile sunt euristici interne, nu reguli ale platformelor, și nu blochează exportul. Butonul de lângă fiecare observație duce previzualizarea la momentul respectiv. Cu finalul de revenire la început, verificarea urmărește și ultima frază: dacă repetă hook-ul cuvânt cu cuvânt (avertisment) sau dacă nu trimite privirea înapoi la subiectul primului cadru (notă).
+
+**Copertele și pachetul de publicare** (cardul **Covers & publishing pack**, sub rezultatele exportului) se pregătesc local, pentru exportul curent. Studio nu încarcă și nu publică nimic.
+- **Copertele** sunt cadre ale exportului validat, fără subtitrări: cadrul hook-ului (la 0,6 s), tabloul întreg de la final și cel mai apropiat detaliu. Fiecare se calculează din același plan de cameră și cu același cod de desenare ca videoul. La 1080×1920, opțional, se adaugă un text de cel mult 5 cuvinte (implicit, titlul de pe ecran sau cel mai scurt titlu salvat care încape). Textul e așezat în banda centrală 3:4 care rămâne vizibilă în grila profilului Instagram. Verificarea de lizibilitate se face la 270×480 (înălțimea literelor și contrastul de cel puțin 3:1). Dacă e nevoie, sub text se întunecă ușor o zonă estompată, exact cât să ajungă la contrast; nu se adaugă nimic altceva.
+- **Textele pe platformă** se derivă din copia de publicare salvată, fără o cerere AI nouă: YouTube Shorts (titlu și descriere cu hashtaguri), Instagram Reels (descriere cu hashtaguri; prima linie de cel mult 125 de caractere) și TikTok (titlul, primul paragraf și hashtagurile). Fiecare platformă are verificarea ei, iar o problemă la una nu le blochează pe celelalte. Studio verifică și dacă numele artistului este rostit, vizibil pe ecran și prezent în titlu, descriere și hashtaguri.
+- **Lista de verificare** amintește: drepturile asupra imaginii, ascultarea vocii și vizionarea fără sunet, riscul Content ID peste un minut cu muzică, setarea de declarare a conținutului AI pentru vocea sintetizată, încărcarea SRT-ului pe YouTube și opțiunea Trial Reel pe Instagram.
+- **Export publishing pack** scrie o arhivă ZIP cu: videoul final, SRT-ul, copertele, câte un text per platformă, lista de verificare și `pack.json` (hashurile fișierelor, fără căi locale). Pachetul cere un export al proiectului (nu previzualizarea unei rulări automate) și titlul de publicare salvat. Un export la 540p este acceptat, dar lista de verificare cere exportul Final 1080p înainte de publicare. Un export nou face copertele și pachetul vechi indisponibile până le refaci.
+
+**Producția automată cu presetul Shorts.** În **Production runs**, opțiunea **Shorts / Reels preset** aplică presetul doar pe copia de lucru a rulării; proiectul curent nu se schimbă. Pentru AutoDraft, ținta este de 30–45 s, cu ritm de cameră Detailed. Previzualizarea folosește subtitrări kinetice, titlul pe ecran, tabloul întreg și finalul cu revenire. La revizuire, lângă previzualizare apar constatările Shorts readiness. Copertele și pachetul se fac după acceptare și exportul final.
+
+**Măsurarea rezultatelor** acceptă acum și metricile `reach`, `non_follower_reach_share`, `sends`, `shares_per_reach` și `skip_rate` (fiecare cu definiția și sursa ei), plus câmpurile opționale `trial_reel` și `variant_role` (control/variantă). Importurile vechi rămân valide. Titlul de pe ecran devine un factor comparabil (**On-screen headline**); exporturile mai vechi, care nu l-au înregistrat, rămân comparabile pentru ceilalți factori.
+
+## Indicatori vizuali, ecran împărțit, muzică pe ritm și parallax
+
+Toate se aleg în **Presentation & sound** și sunt oprite pentru proiectele vechi. Presetul Shorts pornește indicatorii, ecranul împărțit și muzica pe ritm; parallax-ul rămâne o alegere explicită.
+
+**Indicatorii vizuali** (cerc, contur, etichetă, lupă) se plasează din narațiune, fără cerere AI:
+- un **cerc** desenat în 0,4 s, la „look at”, „look back to”, „notice”, „see the…”, „spot”, „find” urmat de o regiune numită;
+- un **contur** în locul cercului, când fraza vorbește despre o linie sau o formă și regiunea are o mască verificată (din spotlight-ul ei);
+- o **lupă** pentru un detaliu mic („tiny”, „signature”, „reflection”…), mărit cel mult 2,2× față de sursă, ca și camera;
+- o **etichetă** de cel mult trei cuvinte la prima mențiune a unui subiect mic, numai cu cuvinte din eticheta regiunii sau dintr-o afirmație folosită în scenariu. Eticheta trebuie să numească subiectul regiunii, nu un vecin („Older man” nu se pune peste mâna femeii de pe umărul lui), și are cel puțin două cuvinte sau un nume propriu (nu „Man”, „Face”). O cratimă folosită ca liniuță („brush-but”) nu intră în etichetă;
+- un **cerc fără text** la prima mențiune, când eticheta nu trece aceste reguli, dar numai dacă narațiunea numește chiar subiectul regiunii și acesta ocupă cel mult 12% din cadru (greu de găsit). Subtitrarea spune deja cuvintele; cercul arată unde sunt.
+
+Motorul verifică fiecare indicator pe traseul real al camerei: subiectul e complet în cadru tot timpul, eticheta și lupa nu îl acoperă și nu intră în banda subtitrărilor sau a titlului. Dacă subiectul nu e încă în cadru când e numit, indicatorul așteaptă cât timp fraza e încă rostită. Primul cadru rămâne curat: niciun indicator nu începe înainte de 1 s. Bugetul este de un singur indicator activ și cel mult unul la 10 s, cu o singură culoare de accent (aceeași ca emfaza din subtitrări). Zero indicatori este un rezultat valid. Cardul **Visual indicators** din pasul 4 arată ce s-a planificat și ce s-a omis, cu motivul. Fiecare indicator se poate opri; se replanifică singuri la export dacă s-a schimbat camera sau vocea. Previzualizarea îi desenează din aceleași funcții ca exportul.
+
+**Ecranul împărțit** compară două detalii ale aceleiași opere când narațiunea le pune față în față:
+- la un cuvânt de contrast („but”, „while”, „yet”, „instead”, „the other”), un detaliu trebuie numit înainte de cuvânt și celălalt după el („the masts rise, while waves break”);
+- la un cuvânt de relație („both”, „same”, „mirror”, „echo”, „answer”, „match”), ambele detalii trebuie numite în aceeași propoziție.
+
+Două zone care se suprapun peste jumătate (același subiect sub două etichete) nu formează o comparație. Cuvintele mai mult descriptive („like”, „between”, „faces”) nu mai declanșează ecranul împărțit. Sus apare detaliul numit primul, jos celălalt. Cele două jumătăți intră și ies glisând, durează 2–5 s și respectă amândouă limita de rezoluție. Nu apare la început, peste tabloul întreg sau când cadrul arată deja ambele detalii. Verificarea Shorts readiness îl numără ca schimbare vizuală, nu ca tăietură bruscă.
+
+**Muzica pe ritm** (**Music timing → Follow the music's beat**) măsoară local tempoul și beat-urile muzicii, o singură dată pentru fiecare fișier. Apoi:
+- tăieturile `hard_cut` se mută pe cel mai apropiat beat, cu cel mult 0,12 s și numai în aceeași pauză, fără să traverseze sau să atingă un cuvânt;
+- muzica scade cu aproximativ 4 dB în cele 0,6 s dinaintea payoff-ului;
+- la finalul cu revenire, muzica se stinge pornind de pe un beat.
+
+Fără muzică sau fără un ritm sigur, nimic nu se schimbă. Muzica ambientală fără puls clar este refuzată intenționat, ca tăieturile să nu fie mutate pe un beat inexistent. Previzualizarea arată aceleași tăieturi. Raportul de sunet spune ce s-a aplicat.
+
+**Parallax-ul 2.5D (experimental)** desparte ușor planurile apropiate de cele îndepărtate pe cadrele largi și liniștite. Folosește modelul **Depth Anything V2 Small** (licență Apache-2.0; variantele Base/Large, CC-BY-NC, nu se folosesc), exportul ONNX fixat pe o revizie exactă și verificat prin SHA-256. La prima folosire se descarcă aproximativ 27 MB în folderul de modele al aplicației, iar estimarea rulează pe CPU. Deplasarea este de cel mult 1,5% din lățime. Un cadru la care marginile de adâncime ar rupe imaginea revine automat la mișcarea normală. Parallax-ul **modifică ușor geometria tabloului**, apare doar în export, nu și în previzualizare, iar raportul camerei arată cadrele aplicate, cele omise și timpul suplimentar de randare. DepthFlow (AGPL-3.0) nu este folosit.
+
+## Formate de canal, serii și variante de hook
+
+Panoul **Formats, series and variants** din spațiul de lucru grupează trei unelte. Niciuna nu aprobă și nu publică nimic.
+
+**Formatele de canal:** „Look closer” (pornește de la un detaliu), „The moment before” (relația dintre personaje), „The story behind” (context istoric susținut) și „Spot it” (provocare pentru privitor). Formatul fixează familia hook-ului recomandat și poate aplica indicatorii și finalul lui. Un format nu poate cere ce sursele nu susțin: „The story behind” nu e disponibil fără un fapt susținut. „Spot it” cere un detaliu mic confirmat de o observație; fără el, revine la un hook observațional și interzice provocarea. **Rotate formats** alege formatul disponibil folosit cel mai de demult de celelalte proiecte. Formatul apare și în lista episoadelor recente din prompturi.
+
+**O serie dintr-un tablou:** o cerere AI planifică 2–4 clipuri de 25–45 s din aceeași cercetare. Fiecare clip are altă întrebare centrală, altă regiune de deschidere, altă familie de hook și cel mult o treime din afirmații comune cu celelalte. Imaginea nu este retrimisă la AI. **Create the episode projects** face câte un proiect copil legat de părinte. Fiecare copil primește aceleași dovezi (verificate la creare) și trece prin aceleași verificări ca orice proiect, iar brief-ul lui trebuie să păstreze întrebarea, familia și primul cadru planificate. După creare, episoadele pot intra în coada comună:
+- **Prepare research, brief and script** (implicit când vocea proiectului a fost încărcată, de exemplu din ElevenLabs): o rulare ghidată face cercetarea, brief-ul și scriptul fiecărui episod și se oprește pentru revizuire, înainte de voce;
+- **AutoDraft preview with the MyVoice voice** (implicit pentru proiectele cu voce MyVoice): rulare completă până la previzualizare, cu sau fără presetul Shorts;
+- **Only create the projects**.
+
+**Variantele de hook** pornesc de la un scenariu aprobat, cu vocea adoptată și aliniată (încărcată sau MyVoice). Studio folosește celelalte două hook-uri din brief, scrise pentru aceeași întrebare, deci fără cerere AI. O variantă schimbă doar hook-ul, primul cadru și, opțional, titlul de pe ecran. Variantele sunt verificate doar pentru ce schimbă hook-ul nou: un final sau o semnătură de canal pe care le-ai aprobat deja („Follow for more…”) nu le blochează.
+
+Cu o voce **încărcată** (ElevenLabs sau altă unealtă):
+1. **Copy hook text**, generezi în ElevenLabs doar acea propoziție, cu aceeași voce și aceleași setări, apoi **Upload hook recording** (MP3, WAV, M4A, AAC, FLAC sau OGG, 0,8–20 s). Înregistrarea e legată de textul exact al hook-ului; dacă hook-ul se schimbă, trebuie încărcată din nou.
+2. Studio convertește hook-ul nou la rata și canalele vocii aprobate, îi taie liniștea de la început ca vorbirea să înceapă unde începea hook-ul aprobat și îl lipește la pauza de după acesta. Restul vocii rămâne eșantion cu eșantion cel aprobat, verificat prin hash; o voce aprobată MP3 se scrie ca WAV float pe 32 de biți, ca eșantioanele refolosite să rămână exacte.
+3. Dacă îmbinarea nu poate fi curată (pauză sub 0,12 s, punct de tăiere care nu e liniștit, nivel diferit cu peste 3 dB), rularea se oprește cu motivul, iar tu poți înregistra din nou hook-ul.
+
+Cu o voce **MyVoice**, MyVoice rostește doar noul hook, cu aceeași voce, același seed și aceeași viteză (sau folosești o înregistrare încărcată). Dacă îmbinarea nu poate fi curată, varianta se sintetizează integral, cu aceleași setări, iar înregistrarea ei spune asta.
+
+Fiecare variantă e o rulare separată, cu previzualizare etichetată ca draft. Se acceptă doar după revizuirea ta, ca orice propunere. Manifestul de experiment o marchează ca variantă a hook-ului; comparația cere rezultate reale importate în **Experiments**.
+
+**Script pentru ElevenLabs:** butonul **Copy script for ElevenLabs** de lângă încărcarea vocii copiază scriptul cu aceleași cuvinte, câte un paragraf pe pasaj (hook, recompensă, context…). ElevenLabs face o pauză naturală între paragrafe; pauza clară de după hook permite și îmbinarea curată a variantelor. Subtitrările se aliniază la exact aceste cuvinte.
+
 ## Plan de cameră bazat pe narațiune
 
 După alinierea vocii, deschide **Camera timing and coordinates**. Alege **Camera pacing** și apasă **Regenerate camera plan**. Pentru aproximativ 53 de secunde, modul **Detailed** țintește circa 18 secvențe motivate (1,8–4,4 secunde în mod normal); **Balanced** țintește circa 14, iar **Calm**, circa 11. Numărul final depinde de narațiune și de detaliile verificate în tablou. O propoziție poate avea mai multe secvențe, separate la cuvintele care introduc un nou subiect.

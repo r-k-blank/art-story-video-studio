@@ -143,3 +143,35 @@ test("storage budget, rights, batch bounds and real approval guard work before q
     f.runner.storageLimitBytes = 1; assert.throws(() => f.runner.enqueue(f.p.id, "auto-draft"), /storage budget/);
   } finally { f.close(); }
 });
+test("the Shorts option presets only the run's snapshot and is part of the request identity", async () => {
+  let seen: any = null;
+  const f = fixture([{ id: "script", effect: "cloud", run: async ({ project }) => { seen = structuredClone(project); } }]);
+  try {
+    f.p.requested_seconds = 75; f.p.format = "vertical"; f.p.presentation = { sound: { motion_sfx: "off" }, captions: { keywords: ["the door"] } };
+    const before = structuredClone(f.p), requestId = randomUUID();
+    const run = f.runner.enqueue(f.p.id, "auto-draft", requestId, { shorts: true });
+    await until(() => f.runner.get(run.id).state === "waiting_for_review");
+    assert.deepEqual(f.p, before, "the source project is unchanged");
+    assert.deepEqual(f.runner.get(run.id).options, { shorts: true });
+    assert.equal(seen.presentation.shorts.enabled, true); assert.equal(seen.presentation.ending.mode, "loop");
+    assert.equal(seen.presentation.captions.safe_zone.preset, "universal_vertical"); assert.deepEqual(seen.presentation.captions.keywords, ["the door"]);
+    assert.equal(seen.presentation.sound.motion_sfx, "off", "an explicit sound choice is kept");
+    assert.equal(seen.requested_seconds, 45); assert.equal(seen.editing_settings.camera_pacing, "detailed");
+    assert.equal(f.runner.enqueue(f.p.id, "auto-draft", requestId, { shorts: true }).id, run.id, "a lost response reuses the run");
+    assert.throws(() => f.runner.enqueue(f.p.id, "auto-draft", requestId), /different run/);
+    assert.throws(() => f.runner.enqueue(f.p.id, "guided", undefined, { shorts: true }), /AutoDraft and approved continuation/);
+    assert.throws(() => f.runner.enqueue(f.p.id, "auto-draft", undefined, { shorts: "yes" } as any), /options are invalid/);
+    const plain = f.runner.enqueue(f.p.id, "auto-draft");
+    assert.equal(f.runner.get(plain.id).options, undefined);
+    await until(() => f.runner.get(plain.id).state === "waiting_for_review");
+    assert.equal(seen.presentation.shorts, undefined, "without the option the snapshot keeps the project's presentation");
+    f.p.format = "horizontal";
+    assert.throws(() => f.runner.enqueue(f.p.id, "auto-draft", undefined, { shorts: true }), /vertical project/);
+    assert.ok(!fs.readdirSync(path.join(f.root, "runs")).some(name => name.startsWith(".preparing-")), "a refused snapshot leaves nothing behind");
+    const batchId = randomUUID(); f.p.format = "vertical";
+    const batch = f.runner.enqueueBatch([f.p.id], "auto-draft", batchId, { shorts: true });
+    assert.deepEqual(f.runner.get(batch[0].run.id).options, { shorts: true });
+    assert.throws(() => f.runner.enqueueBatch([f.p.id], "auto-draft", batchId), /different project list/);
+    await until(() => f.runner.get(batch[0].run.id).state === "waiting_for_review");
+  } finally { f.close(); }
+});

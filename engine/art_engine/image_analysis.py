@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-from .camera_framing import region_zoom
+from .camera_framing import region_framing, region_zoom, resolution_zoom_limit, viewport, visible_fraction
+
+FIRST_FRAME_VERSION = 1
+FACE_WORDS = re.compile(r"\b(faces?|eyes?|gaze|portrait|head|smile|expression|lips|mouth)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -187,6 +191,56 @@ def _candidate_boxes(image: np.ndarray, saliency: np.ndarray) -> list[tuple[str,
     return candidates
 
 
+def first_frame_metrics(
+    image: np.ndarray, gray: np.ndarray, saliency: np.ndarray, region: dict[str, Any],
+    face_detector: Any, target_aspect: float = 9 / 16,
+) -> dict[str, Any]:
+    """How well a region works as the opening frame, measured in the crop the
+    camera actually shows (the planner's medium framing in the target format).
+
+    The score is an informative heuristic: visual pull of the crop relative to
+    the whole painting (saliency), tonal contrast, how much of the frame the
+    subject fills, a face, and whether the region is complete in the crop. It
+    never chooses the hook by itself.
+    """
+    height, width = image.shape[:2]
+    source_aspect = width / max(1, height)
+    region = {**region, "_max_zoom": resolution_zoom_limit(width, height, target_aspect)}
+    framing = region_framing(region, "medium", source_aspect, target_aspect)
+    cx, cy, vw, vh = viewport(framing, source_aspect, target_aspect)
+    x0, x1 = max(0, int(round((cx - vw / 2) * width))), min(width, int(round((cx + vw / 2) * width)))
+    y0, y1 = max(0, int(round((cy - vh / 2) * height))), min(height, int(round((cy + vh / 2) * height)))
+    crop_saliency, crop_gray = saliency[y0:y1, x0:x1], gray[y0:y1, x0:x1]
+    saliency_ratio = float(crop_saliency.mean()) / max(1e-6, float(saliency.mean())) if crop_saliency.size else 0.0
+    contrast = float(crop_gray.std()) / 255.0 if crop_gray.size else 0.0
+    rx, ry, rw, rh = (float(region.get(key, 0) or 0) for key in ("x", "y", "width", "height"))
+    overlap_w = max(0.0, min(cx + vw / 2, rx + rw) - max(cx - vw / 2, rx))
+    overlap_h = max(0.0, min(cy + vh / 2, ry + rh) - max(cy - vh / 2, ry))
+    subject_share = min(1.0, overlap_w * overlap_h / max(1e-6, vw * vh))
+    visible = visible_fraction(region, framing, source_aspect, target_aspect)
+    words = " ".join([str(region.get("label", "")), str(region.get("reason", "")), *[str(k) for k in region.get("keywords") or []]])
+    face_evidence = "label" if FACE_WORDS.search(words) else None
+    if face_evidence is None and face_detector is not None and crop_gray.size:
+        # Painted textures fool the cascade easily; only a large, well-supported face counts.
+        side = max(24, int(min(crop_gray.shape[:2]) * 0.12))
+        if len(face_detector.detectMultiScale(crop_gray, 1.1, 6, minSize=(side, side))):
+            face_evidence = "detector"
+    terms = {
+        "saliency": _clamp((saliency_ratio - 0.6) / 1.4),
+        "contrast": _clamp(contrast / 0.22),
+        "subject": _clamp(1.0 - abs(subject_share - 0.45) / 0.45),
+        "face": 1.0 if face_evidence else 0.0,
+    }
+    raw = 0.35 * terms["saliency"] + 0.25 * terms["contrast"] + 0.2 * terms["subject"] + 0.2 * terms["face"]
+    return {
+        "score": int(round(100 * raw * (0.6 + 0.4 * visible))),
+        "saliency_ratio": round(saliency_ratio, 3), "contrast": round(contrast, 3),
+        "subject_share": round(subject_share, 3), "region_visible": round(visible, 3),
+        "face": face_evidence is not None, "face_evidence": face_evidence,
+        "zoom": round(float(framing["zoom"]), 3),
+    }
+
+
 def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatmap_path: str | None = None) -> dict[str, Any]:
     image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
     if image is None:
@@ -330,6 +384,20 @@ def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatm
     )
     regions.insert(0, full_region)
 
+    # Opening-frame scores live beside the regions, so prompts that list the
+    # regions do not change.
+    cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+    face_detector = cv2.CascadeClassifier(str(cascade_path))
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    first_frame = {
+        "version": FIRST_FRAME_VERSION, "aspect": "9:16",
+        "note": "Informative heuristic measured in the vertical crop the camera shows; it does not choose the hook.",
+        "regions": {
+            region.id: first_frame_metrics(image, gray, saliency, asdict(region), None if face_detector.empty() else face_detector)
+            for region in regions if region.id != "region-overview"
+        },
+    }
+
     if heatmap_path:
         heat = np.uint8(np.clip(saliency * 255, 0, 255))
         heat = cv2.applyColorMap(heat, cv2.COLORMAP_TURBO)
@@ -357,4 +425,5 @@ def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatm
             for region in regions
         ],
         "heatmap_filename": Path(heatmap_path).name if heatmap_path else None,
+        "first_frame": first_frame,
     }

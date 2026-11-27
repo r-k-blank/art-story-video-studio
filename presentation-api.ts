@@ -8,6 +8,11 @@ import { execute } from "./studio-runtime.js";
 import { captionSafeZone } from "./app/static/caption-layout.js";
 import { resolveEnding, validateEndingSettings } from "./ending-configuration.js";
 import { soundPolicy, validateSoundAccents, visualReviewSignature } from "./sound-director.js";
+import { resolveShorts, validateShortsSettings } from "./shorts-preset.js";
+import { storyPassageTimes } from "./narrative-camera.js";
+import { retentionLint } from "./retention-lint.js";
+import { motionSfxTrack, planMotionSfx } from "./motion-sfx.js";
+import { resolveVisual, validateVisualSettings } from "./visual-language.js";
 type Dependencies = { loadProject: (id: string) => any; saveProject: (p: any) => void; publicProject: (p: any) => any;
   projectDirectory: (id: string) => string; execute?: typeof execute };
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -78,14 +83,16 @@ export function registerPresentationApi(app: Express, deps: Dependencies) {
     return duration;
   };
   app.get("/api/projects/:project_id/presentation", (req, res, next) => { try {
-    const p = deps.loadProject(req.params.project_id); res.json({ ending: resolveEnding(p), sound: soundPolicy(p), captions: p.presentation?.captions || { safe_zone: { preset: "legacy" }, keywords: [] }, assets: p.presentation?.assets || [], accents: p.presentation?.accents || [], note: "Safe-zone presets are editable layout choices, not guarantees about every platform interface." });
+    const p = deps.loadProject(req.params.project_id); res.json({ ending: resolveEnding(p), sound: soundPolicy(p), captions: p.presentation?.captions || { safe_zone: { preset: "legacy" }, keywords: [] }, shorts: resolveShorts(p), visual: resolveVisual(p), assets: p.presentation?.assets || [], accents: p.presentation?.accents || [], note: "Safe-zone presets are editable layout choices, not guarantees about every platform interface." });
   } catch (error) { next(error); } });
   app.put("/api/projects/:project_id/presentation", async (req, res, next) => { try {
-    const value = fields(req.body, ["ending", "sound", "captions", "accents", "music_provenance"]), initial = deps.loadProject(req.params.project_id);
+    const value = fields(req.body, ["ending", "sound", "captions", "accents", "music_provenance", "shorts", "visual"]), initial = deps.loadProject(req.params.project_id);
     const directory = deps.projectDirectory(initial.id), updated = { ...(initial.presentation || {}), version: 1 };
     if (value.ending !== undefined) updated.ending = validateEndingSettings(value.ending);
     if (value.sound !== undefined) updated.sound = soundPolicy(initial, value.sound);
     if (value.captions !== undefined) updated.captions = captionSettings(value.captions);
+    if (value.shorts !== undefined) updated.shorts = validateShortsSettings(value.shorts);
+    if (value.visual !== undefined) updated.visual = validateVisualSettings(value.visual);
     if (value.accents !== undefined) updated.accents = validateSoundAccents(value.accents, { ...initial, presentation: updated });
     if (value.music_provenance !== undefined) {
       const notes = provenance(value.music_provenance), file = mediaPath(directory, initial.music_filename)!;
@@ -101,6 +108,26 @@ export function registerPresentationApi(app: Express, deps: Dependencies) {
     const p = deps.loadProject(initial.id);
     if (p.audio_filename !== initial.audio_filename || p.music_filename !== initial.music_filename || p.image_filename !== initial.image_filename || JSON.stringify(p.presentation || {}) !== JSON.stringify(initial.presentation || {})) throw inputError("The media or presentation settings changed during review. Reload before saving.", 409);
     p.presentation = updated; invalidate(p, "render"); deps.saveProject(p); res.json(deps.publicProject(p));
+  } catch (error) { next(error); } });
+  const narration = (p: any) => Number(p.audio_duration || p.captions?.cues?.at?.(-1)?.end || p.requested_seconds || 0);
+  const sfxPlan = (p: any) => {
+    const duration = narration(p), ending = resolveEnding(p);
+    const events = planMotionSfx({ beats: p.package?.visual_beats || [], duration, mode: soundPolicy(p).motion_sfx,
+      passages: storyPassageTimes(p, duration), loopEnding: ending.mode === "loop" });
+    return { duration, total: duration + ending.duration_seconds, events };
+  };
+  app.get("/api/projects/:project_id/retention-lint", (req, res, next) => { try {
+    const p = deps.loadProject(req.params.project_id), duration = narration(p);
+    res.json(retentionLint(p, { passages: storyPassageTimes(p, duration), useMusic: req.query.use_music !== "false", burnCaptions: req.query.burn_captions !== "false" }));
+  } catch (error) { next(error); } });
+  app.get("/api/projects/:project_id/motion-sfx", (req, res, next) => { try {
+    const p = deps.loadProject(req.params.project_id), plan = sfxPlan(p);
+    res.json({ mode: soundPolicy(p).motion_sfx, events: plan.events, note: "Abstract transition sounds synthesized locally from the camera plan; no third-party audio." });
+  } catch (error) { next(error); } });
+  app.get("/api/projects/:project_id/motion-sfx/audio", (req, res, next) => { try {
+    const p = deps.loadProject(req.params.project_id), plan = sfxPlan(p);
+    if (!plan.events.length || !(plan.total > 0)) throw inputError("There are no camera sound effects to preview. Choose subtle or expressive effects and plan the camera first.", 404);
+    res.setHeader("Cache-Control", "no-store"); res.type("audio/wav").send(motionSfxTrack(plan.events, plan.total).wav);
   } catch (error) { next(error); } });
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 8 } });
   app.post("/api/projects/:project_id/presentation/assets", upload.single("file"), async (req, res, next) => {

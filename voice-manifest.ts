@@ -51,6 +51,8 @@ export type VoiceTakeManifest = {
  */
 export function applyProjectAudio(project: any, source: {
   filename: string; duration_seconds: number; voice_take_id?: string; manifest?: any;
+  /** How the file was derived from an earlier voice (e.g. a lead trim), or none. */
+  derivation?: any;
 }): any {
   if (!Number.isFinite(source.duration_seconds) || source.duration_seconds <= 0) throw new Error("Validated audio duration is required.");
   invalidate(project, "captions");
@@ -59,6 +61,7 @@ export function applyProjectAudio(project: any, source: {
   project.audio_loudness = null;
   project.voice_take_id = source.voice_take_id ?? null;
   project.voice_manifest = source.manifest ?? null;
+  project.audio_derivation = source.derivation ?? null;
   project.voice_pronunciation_stale = false;
   if (Array.isArray(project.package?.visual_beats) && project.package.visual_beats.length) {
     const beats = project.package.visual_beats;

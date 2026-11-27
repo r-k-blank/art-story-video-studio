@@ -4,13 +4,39 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Express } from "express";
 import { inputError } from "./studio-core.js";
 import { inProductionRun, productionContext } from "./production-context.js";
+import { applyShortsDraft } from "./shorts-preset.js";
 export type WorkflowMode = "guided" | "auto-draft" | "approved-continuation";
+/** Options fixed at enqueue time; `shorts` applies the Shorts preset to the run's snapshot only;
+ * `hook_variant` makes the run a draft preview of the approved script with another hook. */
+export type HookVariantOption = { set_id: string; hook_id: string; headline_text: string | null;
+  /** The editor's uploaded recording of the new hook, copied into the run's snapshot. */
+  recording?: { filename: string; sha256: string } };
+export const VARIANT_RECORDING_NAME = /^variant-hook-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(?:mp3|wav|m4a|aac|flac|ogg)$/;
+export type WorkflowOptions = { shorts?: boolean; hook_variant?: HookVariantOption };
+export type SnapshotTransform = (snapshot: any, variant: HookVariantOption) => void;
+function runOptions(value: any): WorkflowOptions {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["shorts", "hook_variant"].includes(key)) || (value.shorts !== undefined && typeof value.shorts !== "boolean"))
+    throw inputError("Production run options are invalid.");
+  const variant = value.hook_variant;
+  const recording = variant?.recording;
+  if (recording !== undefined && (!recording || typeof recording !== "object" || Array.isArray(recording) || Object.keys(recording).some(key => !["filename", "sha256"].includes(key))
+    || typeof recording.filename !== "string" || !VARIANT_RECORDING_NAME.test(recording.filename) || typeof recording.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(recording.sha256)))
+    throw inputError("The hook variant recording is invalid.");
+  if (variant !== undefined && (!variant || typeof variant !== "object" || Array.isArray(variant) || Object.keys(variant).some(key => !["set_id", "hook_id", "headline_text", "recording"].includes(key))
+    || typeof variant.set_id !== "string" || !uuid.test(variant.set_id) || typeof variant.hook_id !== "string" || !/^[a-z0-9_-]{1,24}$/.test(variant.hook_id)
+    || (variant.headline_text != null && (typeof variant.headline_text !== "string" || variant.headline_text.length > 48)))) throw inputError("The hook variant options are invalid.");
+  return { ...(value.shorts ? { shorts: true } : {}), ...(variant ? { hook_variant: { set_id: variant.set_id, hook_id: variant.hook_id, headline_text: variant.headline_text ?? null,
+    ...(recording ? { recording: { filename: recording.filename, sha256: recording.sha256 } } : {}) } } : {}) };
+}
+/** A hook variant is never an approved script: it renders a labelled draft preview. */
+const purposeOf = (mode: WorkflowMode, options?: WorkflowOptions) => mode === "approved-continuation" && !options?.hook_variant ? "approved-continuation" : "draft-preview";
 type State = "queued" | "running" | "waiting_for_review" | "completed" | "failed" | "cancelled";
 export type WorkflowStep = { id: string; effect: "cloud" | "local" | "idempotent-tts";
   run: (context: { record: any; directory: string; project: any; signal: AbortSignal; checkpoint: () => void }) => Promise<void> };
 type Dependencies = { directory: string; projectDirectory: (id: string) => string; loadProject: (id: string) => any;
   steps: WorkflowStep[]; accept: (record: any, snapshot: any, directory: string, review: any) => Promise<any>;
-  cancelVoice?: (record: any) => Promise<void | { job: any }> };
+  cancelVoice?: (record: any) => Promise<void | { job: any; slot?: string }>; applyHookVariant?: SnapshotTransform };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const projectId = /^[a-f0-9]{32}$/;
 const hash = (value: any) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -28,11 +54,11 @@ const atomic = (file: string, value: any) => {
   try { const fd = fs.openSync(temporary, "wx"); try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(temporary, file); }
   finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
 };
-export function copySnapshotAssets(source: string, target: string, project: any) {
+export function copySnapshotAssets(source: string, target: string, project: any, extra: string[] = []) {
   const sourceRoot = fs.realpathSync(source), targetRoot = fs.realpathSync(target);
   if (!fs.statSync(sourceRoot).isDirectory() || !fs.statSync(targetRoot).isDirectory() || sourceRoot === targetRoot) throw inputError("Snapshot asset directories are invalid.", 409);
   const names = new Set([project.image_filename, project.audio_filename, project.music_filename,
-    ...(project.package?.visual_effects || []).map(e => e.mask_filename)].filter(Boolean));
+    ...(project.package?.visual_effects || []).map(e => e.mask_filename), ...extra].filter(Boolean));
   let bytes = 0;
   for (const name of names) {
     if (typeof name !== "string" || path.basename(name) !== name) throw inputError("A snapshot asset has an invalid name.", 409);
@@ -108,7 +134,7 @@ export class WorkflowRunner {
   snapshot(id: string) {
     const record = this.get(id), directory = this.snapshotDirectory(id), project = read(path.join(directory, "project.json"));
     if (project.id !== record.snapshot_id || project.workflow_origin?.run_id !== id || project.workflow_origin?.project_id !== record.project_id
-      || project.production_purpose !== (record.mode === "approved-continuation" ? "approved-continuation" : "draft-preview")) throw inputError("The workflow snapshot identity is invalid.", 409);
+      || project.production_purpose !== purposeOf(record.mode, record.options)) throw inputError("The workflow snapshot identity is invalid.", 409);
     return { record, directory, project };
   }
   private snapshotDirectory(id: string) {
@@ -167,15 +193,19 @@ export class WorkflowRunner {
     if (!paused) this.schedule();
     return this.queueStatus();
   }
-  enqueue(id: string, mode: WorkflowMode, requestId?: string) {
+  enqueue(id: string, mode: WorkflowMode, requestId?: string, requestedOptions?: WorkflowOptions) {
     if (this.closed || this.error) throw inputError(this.error || "The production queue is closed.", 503);
     if (!["guided", "auto-draft", "approved-continuation"].includes(mode)) throw inputError("Choose guided, auto-draft or approved-continuation.");
+    const options = runOptions(requestedOptions);
+    if (options.shorts && mode === "guided") throw inputError("The Shorts preset applies to AutoDraft and approved continuation runs, which render a preview.");
+    if (options.hook_variant && (mode !== "approved-continuation" || !this.deps.applyHookVariant)) throw inputError("A hook variant continues an approved script.");
     if (requestId !== undefined) {
       if (typeof requestId !== "string" || !uuid.test(requestId)) throw inputError("The production request identity must be a canonical UUID.");
       if (fs.existsSync(path.join(this.root, `.deleted-${requestId}.json`))) throw inputError("This production request was archived and deleted. Start a new request to create another run.", 410);
       if (fs.existsSync(path.join(this.root, requestId))) {
         const existing = this.get(requestId);
-        if (existing.project_id !== id || existing.mode !== mode) throw inputError("This production request identity already belongs to a different run.", 409);
+        if (existing.project_id !== id || existing.mode !== mode || Boolean(existing.options?.shorts) !== Boolean(options.shorts)
+          || JSON.stringify(existing.options?.hook_variant ?? null) !== JSON.stringify(options.hook_variant ?? null)) throw inputError("This production request identity already belongs to a different run.", 409);
         return existing;
       }
     }
@@ -187,30 +217,35 @@ export class WorkflowRunner {
     const runId = requestId ?? randomUUID(), snapshotId = randomUUID().replace(/-/g, ""), directory = path.join(this.root, `.preparing-${runId}`);
     fs.mkdirSync(directory); fs.mkdirSync(path.join(directory, "snapshot"));
     try {
-      copySnapshotAssets(this.deps.projectDirectory(id), path.join(directory, "snapshot"), initial);
-      const snapshot = structuredClone(initial); snapshot.id = snapshotId; snapshot.production_purpose = mode === "approved-continuation" ? "approved-continuation" : "draft-preview";
+      copySnapshotAssets(this.deps.projectDirectory(id), path.join(directory, "snapshot"), initial,
+        options.hook_variant?.recording ? [options.hook_variant.recording.filename] : []);
+      const snapshot = structuredClone(initial); snapshot.id = snapshotId; snapshot.production_purpose = purposeOf(mode, options);
       snapshot.workflow_origin = { project_id: id, run_id: runId, revision: initial.revision || 0 }; snapshot.render = null;
       // No imported paths, API keys or inferred approval are persisted in the run.
-      if (mode !== "approved-continuation") { snapshot.package = null; snapshot.captions = null; snapshot.voice_take_id = null; snapshot.voice_manifest = null; snapshot.audio_filename = null; snapshot.audio_duration = null; }
+      if (mode !== "approved-continuation") { snapshot.package = null; snapshot.captions = null; snapshot.voice_take_id = null; snapshot.voice_manifest = null; snapshot.audio_filename = null; snapshot.audio_duration = null; delete snapshot.audio_derivation; delete snapshot.voice_lead_trim; }
+      if (options.shorts) applyShortsDraft(snapshot, mode);
+      if (options.hook_variant) this.deps.applyHookVariant!(snapshot, options.hook_variant);
       atomic(path.join(directory, "snapshot", "project.json"), snapshot);
       const selected = this.deps.steps.filter(s => mode === "guided" ? ["research", "brief", "script"].includes(s.id)
         : mode === "approved-continuation" ? !["research", "brief", "script"].includes(s.id) : true);
       const record: any = { version: 1, id: runId, project_id: id, snapshot_id: snapshotId, mode, state: "queued", created_at: now(), updated_at: now(),
         source_revision: initial.revision || 0, source_hash: hash(initial), steps: selected.map(s => ({ id: s.id, effect: s.effect, state: "pending" })),
-        ai_retry_epoch: 0, usage: { cloud_reported: null, cloud_estimated: null, local_compute_seconds: 0, elapsed_seconds: 0 }, result: null };
+        ai_retry_epoch: 0, usage: { cloud_reported: null, cloud_estimated: null, local_compute_seconds: 0, elapsed_seconds: 0 }, result: null,
+        ...(options.shorts || options.hook_variant ? { options } : {}) };
       atomic(path.join(directory, "run.json"), record); fs.renameSync(directory, path.join(this.root, runId)); this.schedule(); return record;
     } catch (error) {
       // Only the newly created, verified child directory can be removed on a failed initial copy.
       if (fs.existsSync(directory) && path.dirname(fs.realpathSync(directory)) === this.root) fs.rmSync(directory, { recursive: true }); throw error;
     }
   }
-  enqueueBatch(ids: string[], mode: WorkflowMode, batchId?: string) {
+  enqueueBatch(ids: string[], mode: WorkflowMode, batchId?: string, requestedOptions?: WorkflowOptions) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 10 || new Set(ids).size !== ids.length || ids.some(id => !projectId.test(id))) throw inputError("Queue one to ten distinct local projects.");
     if (this.closed || this.error) throw inputError(this.error || "The production queue is closed.", 503);
     if (!["guided", "auto-draft", "approved-continuation"].includes(mode)) throw inputError("Choose guided, auto-draft or approved-continuation.");
     if (batchId !== undefined && (typeof batchId !== "string" || !uuid.test(batchId))) throw inputError("The batch identity must be a canonical UUID.");
     if (batchId) {
-      const file = path.join(this.root, `.batch-${batchId}.json`), intentHash = hash({ ids, mode });
+      // Batches saved before run options existed keep their original intent hash.
+      const options = runOptions(requestedOptions), file = path.join(this.root, `.batch-${batchId}.json`), intentHash = hash(options.shorts ? { ids, mode, shorts: true } : { ids, mode });
       if (fs.existsSync(file)) { if (read(file).intent_sha256 !== intentHash) throw inputError("This batch identity already belongs to a different project list or production mode.", 409); }
       else atomic(file, { version: 1, batch_id: batchId, intent_sha256: intentHash });
     }
@@ -218,7 +253,7 @@ export class WorkflowRunner {
     for (const id of ids) {
       const bytes = batchId ? hash([batchId, id]).slice(0, 32) : null;
       const requestId = bytes ? `${bytes.slice(0, 8)}-${bytes.slice(8, 12)}-5${bytes.slice(13, 16)}-8${bytes.slice(17, 20)}-${bytes.slice(20)}` : undefined;
-      try { result.push({ project_id: id, run: this.enqueue(id, mode, requestId) }); } catch (error) { result.push({ project_id: id, error: (error as Error).message }); }
+      try { result.push({ project_id: id, run: this.enqueue(id, mode, requestId, requestedOptions) }); } catch (error) { result.push({ project_id: id, error: (error as Error).message }); }
     } return result;
   }
   resume(id: string, retryUncertain = false) {
@@ -236,7 +271,8 @@ export class WorkflowRunner {
       const active = this.active; active.controller.abort();
       try {
         const result = await this.deps.cancelVoice?.(record); await active.done;
-        if (result && result.job) { const current = this.get(id); if (current.voice_operation) { current.voice_operation.job = result.job; current.voice_operation.status = result.job.status; this.save(current); } }
+        if (result && result.job) { const current = this.get(id), slot = result.slot === "variant_hook_operation" ? "variant_hook_operation" : "voice_operation";
+          if (current[slot]) { current[slot].job = result.job; current[slot].status = result.job.status; this.save(current); } }
       }
       catch (error) { await active.done; const current = this.get(id); current.state = "failed"; current.error = "Native cancellation is unconfirmed. Check the saved MyVoice job before starting another synthesis."; this.save(current); throw error; }
     }
@@ -292,7 +328,7 @@ export class WorkflowRunner {
     const started = Date.now();
     try {
       await inProductionRun({ projectId: record.snapshot_id, directory, runId: record.id,
-        purpose: record.mode === "approved-continuation" ? "approved-continuation" : "draft-preview", signal }, async () => {
+        purpose: purposeOf(record.mode, record.options), signal }, async () => {
         for (const checkpoint of record.steps) {
           if (signal.aborted) throw inputError("Workflow cancelled.", 409);
           if (checkpoint.state === "completed") continue;
@@ -319,8 +355,8 @@ export class WorkflowRunner {
 export function registerWorkflowApi(app: Express, runner: WorkflowRunner, publicProject: (p: any) => any) {
   const own = (req: any) => { const run = runner.get(req.params.run_id); if (run.project_id !== req.params.project_id) throw inputError("Workflow not found.", 404); return run; };
   app.get("/api/projects/:project_id/workflows", (req, res, next) => { try { res.json({ runs: runner.all().filter(r => r.project_id === req.params.project_id), storage: runner.storage(), queue: runner.queueStatus(), queue_error: runner.error }); } catch (e) { next(e); } });
-  app.post("/api/projects/:project_id/workflows", (req, res, next) => { try { res.status(202).json(runner.enqueue(req.params.project_id, req.body?.mode, req.body?.request_id)); } catch (e) { next(e); } });
-  app.post("/api/workflows/batch", (req, res, next) => { try { res.status(202).json({ results: runner.enqueueBatch(req.body?.project_ids, req.body?.mode, req.body?.batch_id) }); } catch (e) { next(e); } });
+  app.post("/api/projects/:project_id/workflows", (req, res, next) => { try { res.status(202).json(runner.enqueue(req.params.project_id, req.body?.mode, req.body?.request_id, req.body?.shorts === undefined ? undefined : { shorts: req.body.shorts })); } catch (e) { next(e); } });
+  app.post("/api/workflows/batch", (req, res, next) => { try { res.status(202).json({ results: runner.enqueueBatch(req.body?.project_ids, req.body?.mode, req.body?.batch_id, req.body?.shorts === undefined ? undefined : { shorts: req.body.shorts }) }); } catch (e) { next(e); } });
   app.post("/api/workflows/queue/pause", (_req, res, next) => { try { res.json(runner.setQueuePaused(true)); } catch (e) { next(e); } });
   app.post("/api/workflows/queue/resume", (_req, res, next) => { try { res.json(runner.setQueuePaused(false)); } catch (e) { next(e); } });
   app.get("/api/workflows/archive/candidates", (_req, res, next) => { try { res.json({ candidates: runner.archiveCandidates(), storage: runner.storage() }); } catch (e) { next(e); } });

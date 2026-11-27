@@ -34,7 +34,7 @@ if (-not (Test-Path -LiteralPath $pyInstaller)) {
 $engineExe = Join-Path $projectRoot "engine-dist\art-engine.exe"
 $newestEngineSource = Get-ChildItem -LiteralPath (Join-Path $projectRoot "engine") -Filter *.py -Recurse | Where-Object { $_.FullName -notmatch '\\tests\\' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not (Test-Path -LiteralPath $engineExe) -or $newestEngineSource.LastWriteTime -gt (Get-Item $engineExe).LastWriteTime) {
-  & $venvPython -m PyInstaller --noconfirm --clean --onefile --name art-engine --distpath (Join-Path $projectRoot "engine-dist") --workpath (Join-Path $projectRoot "engine-build") --specpath (Join-Path $projectRoot "engine-build") --paths (Join-Path $projectRoot "engine") --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers --collect-all av --collect-data cv2 (Join-Path $projectRoot "engine\engine_entry.py")
+  & $venvPython -m PyInstaller --noconfirm --clean --onefile --name art-engine --distpath (Join-Path $projectRoot "engine-dist") --workpath (Join-Path $projectRoot "engine-build") --specpath (Join-Path $projectRoot "engine-build") --paths (Join-Path $projectRoot "engine") --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers --collect-all av --collect-all onnxruntime --collect-data cv2 (Join-Path $projectRoot "engine\engine_entry.py")
   if ($LASTEXITCODE -ne 0) { throw "Local engine packaging failed." }
 }
 Copy-Item -LiteralPath $engineExe -Destination (Join-Path $resourceEngineDir "art-engine.exe") -Force

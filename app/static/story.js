@@ -41,6 +41,15 @@
         if (label) { const badge = el('p', label); badge.className = 'hint'; card.append(badge); }
         card.append(el('strong', hook.text), el('p', `First frame: ${opening} · ${hook.promise}`), el('p', `Payoff: ${hook.payoff}`), el('p', hook.rationale));
         if (hook.scores) { const scores = el('p', scoreLabels.filter(([key]) => Number.isInteger(hook.scores[key])).map(([key, title]) => `${title} ${hook.scores[key]}/5`).join(' · ')); scores.className = 'hint'; card.append(scores); }
+        // Measured locally in the vertical crop; informative, it never picks the hook.
+        const frame = project.analysis?.result?.first_frame?.regions?.[hook.opening_region_id];
+        if (frame && Number.isFinite(frame.score)) {
+          const parts = [`First-frame score ${frame.score}/100`, `contrast ${Math.round(frame.contrast * 100)}%`, `subject fills ${Math.round(frame.subject_share * 100)}% of the frame`,
+            frame.region_visible < .95 ? `${Math.round(frame.region_visible * 100)}% of it in view` : 'complete in view', frame.face ? 'a face' : null].filter(Boolean);
+          const measured = el('p', parts.join(' · ')); measured.className = 'hint first-frame-score'; measured.dataset.score = String(frame.score);
+          measured.title = 'Local heuristic in the 9:16 crop: visual pull against the whole painting, contrast, subject size, a face and completeness. It does not choose the hook.';
+          card.append(measured);
+        }
         for (const ref of hook.source_refs || []) { const quote = el('p', `Source quote, check before approval: “${ref.quote}”`); quote.className = 'hint'; card.append(quote); }
         const select = el('button', project.story.selected_hook_id === hook.id ? 'Selected' : 'Use this hook'); select.type = 'button';
         select.disabled = project.story.selected_hook_id === hook.id; select.onclick = () => perform('selection', { hook_id: hook.id }, 'PUT'); card.append(select); host.append(card);
