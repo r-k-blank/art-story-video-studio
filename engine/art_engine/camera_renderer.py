@@ -76,7 +76,10 @@ def _continuous_motion_beats(
             prior_pose, pose = _safe_pose(prior), _safe_pose(beat)
             contiguous = abs(float(prior.get("end_seconds", 0)) - float(beat.get("start_seconds", 0))) <= 0.5 / fps
             same_pose = all(abs(prior_pose[key] - pose[key]) <= 1e-9 for key in ("x", "y", "zoom"))
-            if (mode in joinable and prior_mode == mode and contiguous and same_pose
+            # A whole-painting shot is never absorbed into the shot before it:
+            # both can share x/y/zoom 1, but only the second may go below zoom 1.
+            same_framing = prior.get("framing") == beat.get("framing")
+            if (mode in joinable and prior_mode == mode and contiguous and same_pose and same_framing
                     and beat.get("transition") != "hard_cut"):
                 spans[-1] = (first_index, {**prior, "end_seconds": beat.get("end_seconds")})
                 if repairs and repairs[-1]["first_shot"] == first_index + 1:

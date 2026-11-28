@@ -46,6 +46,18 @@ class WholePaintingTests(unittest.TestCase):
         without = build_camera_path({**plan, "minimum_zoom": 1.0})[0]
         self.assertGreaterEqual(without[:, 2].min(), 1.0, "without a contain zoom nothing goes below 1")
 
+    def test_a_whole_shot_is_not_absorbed_by_an_identical_pullback_before_it(self):
+        # Found on a real Shorts render: the reveal followed a pullback to the
+        # same centre at zoom 1, the two were joined and the reveal was lost.
+        plan = {"fps": 30, "duration": 8, "minimum_zoom": .38, "beats": [
+            {"start_seconds": 0, "end_seconds": 4, "x": .5, "y": .5, "zoom": 1, "edit_instruction": "slow_pullback"},
+            {"start_seconds": 4, "end_seconds": 8, "x": .5, "y": .5, "zoom": 1, "edit_instruction": "slow_pullback", "framing": "whole"},
+        ]}
+        path, report = build_camera_path(plan)
+        self.assertEqual(report["whole_painting_shots"], 1)
+        self.assertAlmostEqual(path[-1][2], .38, places=6)
+        self.assertGreaterEqual(path[:120, 2].min(), 1.0, "the shot before the reveal stays at or above zoom 1")
+
     def test_backdrop_is_a_darkened_blur_or_a_neutral_matte(self):
         image = np.full((120, 160, 3), 200, dtype=np.uint8)
         # Cover crop of a 160x120 painting in a 9:16 frame: 67.5 x 120 source pixels.

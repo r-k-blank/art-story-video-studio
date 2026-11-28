@@ -1864,7 +1864,9 @@ function continuousCameraSpans(beats, fps) {
   beats.forEach((beat, index) => {
     const prior = spans.at(-1);
     const mode = String(beat.edit_instruction || 'smooth_focus').toLowerCase();
+    // A whole-painting shot is never absorbed into the shot before it (same rule as the renderer).
     if (prior && mode === String(prior.beat.edit_instruction || 'smooth_focus').toLowerCase() && joinable.has(mode)
+      && (prior.beat.framing ?? null) === (beat.framing ?? null)
       && beat.transition !== 'hard_cut' && Math.abs(Number(prior.beat.end_seconds || 0) - Number(beat.start_seconds || 0)) <= .5 / fps) {
       const a = safeCameraPose(prior.beat), b = safeCameraPose(beat);
       if (['x', 'y', 'zoom'].every((key) => Math.abs(a[key] - b[key]) <= 1e-9)) {
