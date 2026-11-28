@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVIDENCE_RULES, SPOKEN_STYLE, editorialNotesBlock, endingIssues, hookTextIssues, narrationIssues, narrationWordTarget, notesAllowCallToAction, recentEpisodesBlock, sentences } from "../content-prompts.js";
+import { EVIDENCE_RULES, SPOKEN_STYLE, editorialNotesBlock, endingIssues, hookTextIssues, narrationIssues, narrationWordTarget, notesAllowCallToAction, recentEpisodesBlock, sentences, unintroducedNames } from "../content-prompts.js";
 
 test("the word target matches the measured voice pace", () => {
   assert.deepEqual(narrationWordTarget(60), { target: 150, minimum: 120, maximum: 174 });
@@ -55,4 +55,21 @@ test("a hook must work as one short spoken line", () => {
   assert.deepEqual(hookTextIssues("Nobody in this room expected the man in the doorway."), []);
   assert.ok(hookTextIssues("Look closer.").some(issue => /6 to 24/.test(issue)));
   assert.ok(hookTextIssues("Have you ever wondered what happens when a man comes home after years away?").some(issue => /generic phrase/.test(issue)));
+});
+
+test("a name in the turn must say who the person is to the story", () => {
+  const known = { artist: "Henry Fuseli", title: "The Nightmare" };
+  // Both drafts from the model test named her without context.
+  const terra = "But the canvas has another face: on its back, a portrait, possibly Anna Landolt.";
+  assert.deepEqual(unintroducedNames(`Look at the horse. ${terra} Its stare meets ours.`, terra, known), ["Anna Landolt"]);
+  const sol = "On the back is a portrait of a young woman, perhaps Anna Landolt.";
+  assert.deepEqual(unintroducedNames(`Look at the horse. ${sol}`, sol, known), ["Anna Landolt"], "a young woman is not who she is to the story");
+  const edited = "She may be Anna Landolt, the woman Fuseli wanted to marry. Her father said no.";
+  assert.deepEqual(unintroducedNames(`On the back is a portrait. ${edited}`, edited, known), []);
+  const ophelia = "Her husband, the painter Rossetti, buried a book of his poems with her.";
+  assert.deepEqual(unintroducedNames(ophelia, ophelia, { artist: "John Everett Millais", title: "Ophelia" }), [], "a role word before the name introduces it");
+  assert.deepEqual(unintroducedNames("One historian thinks the demon is Fuseli himself.", "One historian thinks the demon is Fuseli himself.", known), [], "the artist needs no introduction");
+  assert.deepEqual(unintroducedNames("Anna Landolt, the woman he loved, sat for it. Later Landolt married.", "Later Landolt married.", known), [], "introduced earlier in the script");
+  assert.deepEqual(unintroducedNames("It was shown at the Royal Academy in London in 1782.", "It was shown at the Royal Academy in London in 1782.", known), [], "places are not people");
+  assert.deepEqual(unintroducedNames("Then Anna Landolt married someone else.", "Then Anna Landolt married someone else.", known), ["Anna Landolt"]);
 });

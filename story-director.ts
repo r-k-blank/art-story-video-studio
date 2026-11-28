@@ -4,7 +4,7 @@ import { imageContext } from "./story-api.js";
 import { inputError, invalidate } from "./studio-core.js";
 import { NARRATIVE_ROLES, type EvidencePack } from "./story-schemas.js";
 import { EVIDENCE_RULES, HOOK_CRAFT, HOOK_FAMILIES, SPOKEN_STYLE, editorialNotesBlock, hookTextIssues, narrationIssues,
-  narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock, sentences } from "./content-prompts.js";
+  narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock, sentences, unintroducedNames } from "./content-prompts.js";
 import { normalizeHashtags, normalizePublishingCopy, publishingInstructions, publishingIssues, publishingSchema } from "./publishing-copy.js";
 import { clipToSentence } from "./research-sources.js";
 import { formatAvailability, formatBlock, formatIssues, resolveFormat } from "./channel-formats.js";
@@ -113,7 +113,7 @@ export function briefIssues(value: any, pack: EvidencePack, options: { strict?: 
   if (strict && (!bounded(value.insight, 240) || containsNonLatinScript(value.insight))) issues.push("insight must say in one English sentence what the viewer will see differently by the end.");
   return [...new Set(issues)];
 }
-export function narrativeIssues(value: any, pack: EvidencePack, hook: any, seconds: number, options: { allowCallToAction?: boolean } = {}): string[] {
+export function narrativeIssues(value: any, pack: EvidencePack, hook: any, seconds: number, options: { allowCallToAction?: boolean; artist?: string; title?: string } = {}): string[] {
   if (!value || !bounded(value.title, 90) || !bounded(value.script, 2000) || !Array.isArray(value.beats)) return ["Return a title, complete script (at most 2,000 Unicode characters) and 5–8 beats."];
   const issues: string[] = []; const beats = value.beats; const words = value.script.trim().split(/\s+/).length;
   if (containsNonLatinScript(value.title) || containsNonLatinScript(value.script)) issues.push("Write the title and complete narration in English using Latin letters only; remove stray text in other scripts.");
@@ -150,6 +150,12 @@ export function narrativeIssues(value: any, pack: EvidencePack, hook: any, secon
     issues.push(...sourceQuoteIssues(b.source_refs, pack));
   }
   if (value.script.slice(offset).trim()) issues.push("Do not leave unreferenced narration after the final beat.");
+  // The turn and the answer must make sense to a viewer who has never heard of the people in them.
+  for (const b of beats.filter((item: any) => ["turn", "payoff"].includes(item?.role) && typeof item?.excerpt === "string")) {
+    for (const name of unintroducedNames(value.script, b.excerpt, { artist: options.artist, title: options.title })) {
+      issues.push(`The ${b.role} names ${name} without saying who they are, so a first-time viewer cannot follow it. Add a few words from the evidence right after the name (for example "${name}, the …"), and cut a weaker detail to keep the length.`);
+    }
+  }
   const payoff = beats.at(-1)?.role === "payoff" && typeof beats.at(-1)?.excerpt === "string" ? beats.at(-1).excerpt : undefined;
   issues.push(...narrationIssues(value.script, { ...options, ending: payoff }));
   return [...new Set(issues)];
@@ -235,7 +241,7 @@ STRUCTURE: one story with a question, a turn and an answer — not a list of obs
 1. Hook (role "hook"): start with the selected hook exactly as written. Its beat shows the hook's opening region.
 2. First discovery (role "reward"), in the next one or two sentences, within about eight seconds: something concrete the viewer can check in the image right away that starts to answer the hook.
 3. Build (roles "detail" and "context"): two to four steps from detail to relationship to context. Each step answers the small question left by the previous one and leaves a new one ("but she is not looking at him", "and someone is already waiting at the door"), so the viewer always has a reason to watch the next seconds. Never restate an earlier sentence.
-4. Turn (role "turn"), at about 55 to 75% of the narration: the single most surprising sourced fact or detail that changes how the whole scene reads (who someone really is, what is about to happen, what the artist is mocking, mourning or celebrating). It raises the stakes right before the answer.
+4. Turn (role "turn"), at about 55 to 75% of the narration: the single most surprising sourced fact or detail that changes how the whole scene reads (who someone really is, what is about to happen, what the artist is mocking, mourning or celebrating). It raises the stakes right before the answer. In the same beat, say what the turn changes about the scene (for example who the person was to the artist and what happened between them); a bare fact without its consequence is not a turn. The turn must land on first hearing for a viewer who has never heard of the people in it: whenever the narration names a person other than the artist, say in a few words who they are to the story, from the evidence (for example "Anna Landolt, the woman Fuseli wanted to marry"). Spend the words this needs and cut a weaker detail instead.
 5. Payoff (role "payoff"), the last 15 to 25%: first answer the central question in one plain sentence; then say what the painting is about, its main idea (see INSIGHT), as the sources state it or framed as a reading; then close with one short line that sends the eye back to the opening image, so the video can loop. No summary of the steps, no disclaimer such as "this does not prove", no question to the audience, no line repeated from earlier.
 
 SPOKEN STYLE
@@ -353,8 +359,8 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
     if (!hook) throw inputError("Select a hook before drafting.");
     const seconds = Math.max(30, Math.min(90, Number(initial.requested_seconds) || 60));
     const allowCallToAction = notesAllowCallToAction(initial.manual_notes);
-    const write = (prompt: string) => deps.generate({ schema: narrativeSchemaFor(pack), validator: v => narrativeIssues(v, pack, hook, seconds, { allowCallToAction }).length === 0,
-      validationIssues: v => narrativeIssues(v, pack, hook, seconds, { allowCallToAction }), outputTokens: 3200, openaiOutputTokens: 7000, openaiReasoningEffort: "low",
+    const write = (prompt: string) => deps.generate({ schema: narrativeSchemaFor(pack), validator: v => narrativeIssues(v, pack, hook, seconds, { allowCallToAction, artist: initial.artist, title: initial.artwork_title }).length === 0,
+      validationIssues: v => narrativeIssues(v, pack, hook, seconds, { allowCallToAction, artist: initial.artist, title: initial.artwork_title }), outputTokens: 3200, openaiOutputTokens: 7000, openaiReasoningEffort: "low",
       prompt }, request);
     // Separate bounded semantic check; an unsuccessful check never overwrites the saved package.
     const verify = (draft: any) => deps.generate({ schema: verifierSchema, repairLimit: 1,

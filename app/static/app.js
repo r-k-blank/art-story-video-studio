@@ -3217,6 +3217,8 @@ async function initApiKeyControls() {
     $('#gemini-model-setting').value = settings.gemini_model;
     $('#groq-model-setting').value = settings.groq_model;
     $('#openai-model-setting').value = settings.openai_model;
+    $('#openai-writing-model-setting').value = settings.openai_writing_model || '';
+    $('#openai-writing-effort-setting').value = settings.openai_writing_effort || 'medium';
     savedOpenAIModel = settings.openai_model;
     $('#openai-key-input').placeholder = settings.openai_configured ? 'Saved securely — enter to replace' : 'OpenAI API key';
     $('#vision-model').value = settings.gemini_model; $('#text-model').value = settings.gemini_model;
@@ -3226,7 +3228,7 @@ async function initApiKeyControls() {
   } catch (error) { notify(error.message, 'error'); }
   $('#save-ai-settings-btn').addEventListener('click', async () => {
     try {
-      const payload = { openai_model: $('#openai-model-setting').value, music_directory: $('#music-directory').value, myvoice_directory: $('#myvoice-directory').value, myvoice_voice_id: $('#myvoice-voice-id').value, gemini_model: $('#gemini-model-setting').value, groq_model: $('#groq-model-setting').value };
+      const payload = { openai_model: $('#openai-model-setting').value, openai_writing_model: $('#openai-writing-model-setting').value.trim(), openai_writing_effort: $('#openai-writing-effort-setting').value, music_directory: $('#music-directory').value, myvoice_directory: $('#myvoice-directory').value, myvoice_voice_id: $('#myvoice-voice-id').value, gemini_model: $('#gemini-model-setting').value, groq_model: $('#groq-model-setting').value };
       if ($('#gemini-key-input').value.trim()) payload.gemini = $('#gemini-key-input').value.trim();
       if ($('#openai-key-input').value.trim()) payload.openai = $('#openai-key-input').value.trim();
       if ($('#groq-key-input').value.trim()) payload.groq = $('#groq-key-input').value.trim();

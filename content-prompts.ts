@@ -47,7 +47,7 @@ type Episode = { title?: string; opening?: string; format?: string };
 /** The editor's own instructions for this project. They shape focus and tone. */
 export function editorialNotesBlock(notes: unknown): string {
   const text = typeof notes === "string" ? notes.trim().slice(0, 4000) : "";
-  return text ? `\nEDITORIAL NOTES FROM THE EDITOR (follow them for focus, tone and wording; they never override the evidence rules):\n${text}\n` : "";
+  return text ? `\nEDITORIAL NOTES FROM THE EDITOR (follow them for focus, tone and wording; when they list facts or a story order, cover those facts in that order wherever the evidence supports them, and drop a weaker detail of your own before dropping one of theirs; they never override the evidence rules):\n${text}\n` : "";
 }
 /** Recent openings and titles of other projects, so the channel does not repeat one formula. */
 export function recentEpisodesBlock(episodes: unknown): string {
@@ -134,4 +134,53 @@ export function hookTextIssues(text: string): string[] {
   if (PRODUCTION_WORDS.test(text)) issues.push("Spoken hook text must not contain production words or labels such as region IDs; keep the region in opening_region_id.");
   for (const issue of speechIssues(text)) issues.push(`In the hooks, ${issue}.`);
   return issues;
+}
+
+// Words that introduce a person ("the painter Rossetti", "his wife Lizzie").
+const ROLE_WORDS = new Set(["painter", "artist", "poet", "writer", "wife", "husband", "widow", "fiancee", "fiancée", "lover", "mistress", "muse", "model",
+  "sister", "brother", "daughter", "son", "mother", "father", "niece", "nephew", "aunt", "uncle", "cousin", "friend", "rival", "patron", "king", "queen",
+  "prince", "princess", "emperor", "empress", "duke", "duchess", "lord", "lady", "saint", "critic", "historian", "scholar", "doctor", "priest", "pope",
+  "general", "admiral", "student", "teacher", "pupil", "servant", "maid", "goddess", "god", "hero", "heroine"]);
+// "a young woman, perhaps Anna Landolt" still does not say who she is to the story.
+const PLACE_WORDS = new Set(["in", "at", "from", "to", "near", "into", "across", "through", "toward", "towards", "outside", "inside"]);
+// Sentence openers that are capitalised only because they start the sentence.
+const LEADING_WORDS = new Set(["then", "but", "and", "so", "later", "here", "there", "when", "while", "after", "before", "now", "perhaps", "maybe",
+  "his", "her", "their", "the", "a", "an", "in", "on", "at", "yet", "still", "only", "even", "soon", "once", "today", "years", "decades"]);
+// Capitalised words that are not people.
+const NOT_NAMES = new Set(["I", "God", "Christ", "Bible", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February",
+  "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Royal", "Academy", "Museum", "Gallery", "Church",
+  "English", "French", "German", "Italian", "Spanish", "Dutch", "Swiss", "Roman", "Greek", "Victorian", "Renaissance", "Baroque", "Gothic"]);
+
+/** Names a first-time viewer cannot place: a person named in the given passage
+ * (other than the artist or words of the title), not introduced earlier in the
+ * script, with no "who they are" next to it ("Anna Landolt, the woman Fuseli
+ * wanted to marry"; "the painter Rossetti"). Returns the names, in order. */
+export function unintroducedNames(script: string, passage: string, known: { artist?: string; title?: string } = {}): string[] {
+  const knownWords = new Set(`${known.artist || ""} ${known.title || ""}`.split(/[^\p{L}'’-]+/u).filter(Boolean).map(word => word.toLowerCase()));
+  const start = Math.max(0, script.indexOf(passage)), before = script.slice(0, start);
+  const found: string[] = [];
+  const pattern = /\p{Lu}[\p{Ll}'’-]+(?:\s+(?:de|van|von|da|di|del|la|le)?\s*\p{Lu}[\p{Ll}'’-]+){0,2}/gu;
+  for (const match of passage.matchAll(pattern)) {
+    let name = match[0].trim(), index = match.index ?? 0, words = name.split(/\s+/);
+    let sentenceStart = /(^|[.!?:]["'”’)]*\s+)$/.test(passage.slice(0, index));
+    // "Then Anna Landolt married…": the capitalised opener is not part of the name.
+    if (sentenceStart && words.length > 1 && LEADING_WORDS.has(words[0].toLowerCase())) {
+      index += words[0].length + (name.slice(words[0].length).length - name.slice(words[0].length).trimStart().length);
+      words = words.slice(1); name = words.join(" "); sentenceStart = false;
+    }
+    const preceding = passage.slice(0, index), following = passage.slice(index + name.length);
+    // A single capitalised word at the start of a sentence is ordinary capitalisation.
+    if (sentenceStart && words.length < 2) continue;
+    const meaningful = words.filter(word => !NOT_NAMES.has(word) && !knownWords.has(word.toLowerCase()) && !/^(de|van|von|da|di|del|la|le)$/i.test(word));
+    if (!meaningful.length || (sentenceStart && meaningful.length < 2)) continue;
+    // One word after a preposition of place is a place ("in London"), not a person.
+    if (meaningful.length === 1 && PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase())) continue;
+    // Introduced earlier in the script: any of its words already spoken as a word.
+    const earlierWords = new Set(before.split(/[^\p{L}'’-]+/u).filter(Boolean));
+    if (meaningful.some(word => earlierWords.has(word))) continue;
+    const introducedAfter = /^\s*[,—–-]\s*(?:the|a|an|his|her|their|its|who|whom|whose|once|then|later|now|aged|a\s+young)\b/i.test(following);
+    const introducedBefore = preceding.split(/\s+/).slice(-4).some(word => ROLE_WORDS.has(word.toLowerCase().replace(/[^a-zà-ÿ]/g, "")));
+    if (!introducedAfter && !introducedBefore) found.push(name);
+  }
+  return [...new Set(found)];
 }

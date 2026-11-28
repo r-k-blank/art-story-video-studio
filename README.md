@@ -165,6 +165,10 @@ Cu o voce **MyVoice**, MyVoice rostește doar noul hook, cu aceeași voce, acela
 
 Fiecare variantă e o rulare separată, cu previzualizare etichetată ca draft. Se acceptă doar după revizuirea ta, ca orice propunere. Manifestul de experiment o marchează ca variantă a hook-ului; comparația cere rezultate reale importate în **Experiments**.
 
+**Întorsătura trebuie înțeleasă din prima.** Dacă întorsătura sau finalul numesc o persoană, alta decât pictorul, care n-a apărut înainte, scenariul trebuie să spună cine e ea pentru poveste („Anna Landolt, the woman Fuseli wanted to marry”, „the painter Rossetti”). Altfel modelul primește o singură cerere de corectare. Faptele pe care le enumeri în notițele editoriale sunt păstrate, în ordinea dată, cât timp sursele le susțin.
+
+**Faptele-cheie merg cel mai sigur ca dovezi verificate.** Fără afirmații verificate, modelul poate folosi un fapt istoric doar citând exact sursa și tinde să sară peste faptele mai complicate. În **Evidence for narration** marchează ca „Sourced fact” faptele pe care se sprijină povestea (de exemplu cine era persoana din întorsătură), cu citatul exact din sursă. Într-un test pe *The Nightmare*, întorsătura a apărut completă abia după acest pas.
+
 **Script pentru ElevenLabs:** butonul **Copy script for ElevenLabs** de lângă încărcarea vocii copiază scriptul cu aceleași cuvinte, câte un paragraf pe pasaj (hook, recompensă, context…). ElevenLabs face o pauză naturală între paragrafe; pauza clară de după hook permite și îmbinarea curată a variantelor. Subtitrările se aliniază la exact aceste cuvinte.
 
 ## Plan de cameră bazat pe narațiune
@@ -188,7 +192,12 @@ Analiza vizuală nouă poate identifica până la 18 regiuni semantice utile, in
 ## Configurarea OpenAI
 
 1. Încarcă separat credit în contul OpenAI API și creează o cheie pentru proiectul tău. Un abonament ChatGPT nu include credit API.
-2. În aplicație, deschide **Settings** (dreapta sus). Introdu cheia în **OpenAI API key**, păstrează modelul `gpt-6-luna` (sau un model compatibil disponibil contului tău) și apasă **Save AI settings**.
+2. În aplicație, deschide **Settings** (dreapta sus). Introdu cheia în **OpenAI API key** și apasă **Save AI settings**. Modelele se aleg separat:
+   - **OpenAI model** face analiza imaginii, regizorul de cameră și verificarea efectelor; `gpt-6-luna` este suficient și foarte ieftin pentru ele;
+   - **OpenAI writing model** scrie brief-ul cu hook-uri, scenariul, verificarea editorială, seriile și textele de publicare; gol înseamnă același model ca mai sus;
+   - **Writing reasoning** (`low`, `medium`, `high`, implicit `medium`) reglează cât gândește modelul de scris. Mai mult raționament înseamnă cereri mai lente și puțin mai scumpe; bugetul de ieșire crește automat (×2 la `medium`, ×3 la `high`), pentru că raționamentul se numără în aceeași limită.
+
+   Un test pe același proiect (*The Nightmare*, Fuseli, aceleași surse și notițe) a dat: `gpt-6-luna` la `medium` a avut nevoie de o reîncercare la brief și scenariul a fost respins de verificarea editorială; `gpt-6.1-terra` și `gpt-6.2-sol` la `medium` au trecut din prima, cu texte de calitate apropiată. Recomandarea este `gpt-6.1-terra` pentru scris (la jumătate din prețul lui Sol) și `gpt-6-luna` pentru restul. Un singur test nu este o măsurătoare statistică; compară pe proiectele tale.
 3. Alege **OpenAI — configured model** în **AI provider**. Astfel, generarea folosește direct OpenAI. În Auto, ordinea este Local → OpenAI → Groq → Gemini.
 4. **Check saved OpenAI key** verifică autentificarea și accesul la model fără generare de conținut. Verificarea nu confirmă soldul sau cota de generare. Cheile cu permisiuni restrânse au nevoie de acces la citirea modelului pentru acest control și de scriere în Responses pentru generare.
 5. Încarcă imaginea, rulează analiza vizuală și generează scenariul. Aceste cereri consumă credit API. Vocea se încarcă separat; exportul video rămâne local.
@@ -197,11 +206,11 @@ Cheia este criptată prin Windows DPAPI, nu este returnată de API-ul de setări
 
 OpenAI primește imaginea redimensionată, instrucțiunile și cercetarea necesară sarcinii. Integrarea folosește Responses API cu `store: false`, scheme JSON stricte și validare locală. O structură invalidă poate produce o singură cerere suplimentară de corectare; răspunsurile HTTP 429/5xx pot fi reîncercate o dată. O conexiune întreruptă după începerea răspunsului nu este reîncercată automat la OpenAI. Erorile de cheie, acces și credit nu sunt reîncercate automat la același furnizor. Scenariul anterior este păstrat dacă generarea eșuează.
 
-Generarea OpenAI afișează progresul recepției în timp real și permite până la 10 minute pentru fiecare cerere. Scenariul folosește un buget de ieșire adaptat duratei și numărului de secvențe; pentru `gpt-6-luna`, solicită un efort de raționament redus. **Cancel** oprește așteptarea și păstrează draftul. Textul parțial nu este salvat ca rezultat: aplicația așteaptă confirmarea finalizării și validează întregul pachet. Dacă apare în continuare o eroare de timeout, verifică conexiunea sau încearcă un model mai rapid. În **Auto**, aplicația poate continua cu următorul furnizor configurat.
+Generarea OpenAI afișează progresul recepției în timp real și permite până la 10 minute pentru fiecare cerere. Scenariul folosește un buget de ieșire adaptat duratei și numărului de secvențe. Efortul de raționament se trimite modelelor GPT-5, GPT-6 și seriei o (nu și modelelor mai vechi, ca `gpt-4o`): sarcinile de scris folosesc **Writing reasoning**, celelalte efortul `low`. **Cancel** oprește așteptarea și păstrează draftul. Textul parțial nu este salvat ca rezultat: aplicația așteaptă confirmarea finalizării și validează întregul pachet. Dacă apare în continuare o eroare de timeout, verifică conexiunea sau încearcă un model mai rapid. În **Auto**, aplicația poate continua cu următorul furnizor configurat.
 
 Pentru dezvoltare se pot configura `OPENAI_API_KEY` și `OPENAI_MODEL` în mediul procesului; aplicația nu încarcă automat fișierul `.env`. Nu publica cheia în cod, capturi sau conversații.
 
-Analiza imaginii limitează răspunsul la 18 regiuni de detaliu și 4 regiuni de acțiune, cu descrieri scurte verificate local. Bugetul său este de 6.144 tokeni pentru furnizorii obișnuiți și 12.288 pentru OpenAI, unde limita include și raționamentul intern; `gpt-6-luna` primește efortul `low`. În Auto, fiecare furnizor își păstrează propriul buget. Scenariul primește o limită explicită de secvențe în funcție de durată și instrucțiuni de lungime pentru câmpurile auxiliare. Răspunsurile incomplete nu sunt salvate și nu declanșează o nouă generare OpenAI automată.
+Analiza imaginii limitează răspunsul la 18 regiuni de detaliu și 4 regiuni de acțiune, cu descrieri scurte verificate local. Bugetul său este de 6.144 tokeni pentru furnizorii obișnuiți și 12.288 pentru OpenAI, unde limita include și raționamentul intern; analiza primește efortul `low`. În Auto, fiecare furnizor își păstrează propriul buget. Scenariul primește o limită explicită de secvențe în funcție de durată și instrucțiuni de lungime pentru câmpurile auxiliare. Răspunsurile incomplete nu sunt salvate și nu declanșează o nouă generare OpenAI automată.
 
 Documentație oficială: [Responses și Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses), [streaming](https://developers.openai.com/api/docs/guides/streaming-responses), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna).
 

@@ -1060,7 +1060,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(len(MockOllama.openai_requests), 1)
             request = MockOllama.openai_requests[0]
             self.assertTrue(request['stream'])
-            self.assertEqual(request['reasoning']['effort'], 'low')
+            self.assertEqual(request['reasoning']['effort'], 'medium', 'the package is a writing task at the default writing effort')
         finally:
             finish.set()
             MockOllama.openai_queue = []
@@ -1114,7 +1114,8 @@ class StudioTests(unittest.TestCase):
     def test_openai_package_output_budget_accounts_for_camera_plan_and_video_length(self):
         budgets = []
         try:
-            self.assertEqual(self.call('/api/settings', {'openai': 'sk-proj-budget-test-only', 'openai_model': 'gpt-6-luna'}, 'PUT')[0], 200)
+            # Low writing effort keeps the base budget under test; the writing model is checked below.
+            self.assertEqual(self.call('/api/settings', {'openai': 'sk-proj-budget-test-only', 'openai_model': 'gpt-6-luna', 'openai_writing_model': '', 'openai_writing_effort': 'low'}, 'PUT')[0], 200)
             MockOllama.openai_requests = []
             for seconds, beat_limit in [(5, 2), (600, 207)]:
                 project, folder, route = self.project()
@@ -1143,9 +1144,24 @@ class StudioTests(unittest.TestCase):
             self.assertGreater(budgets[1], budgets[0])
             self.assertLessEqual(budgets[1], 32000, 'Budget growth must remain bounded')
             self.assertEqual(len(MockOllama.openai_requests), 2)
+            # A separate writing model gets its own reasoning effort and a larger allowance for it.
+            self.assertEqual(self.call('/api/settings', {'openai_writing_model': 'gpt-6.1-terra', 'openai_writing_effort': 'medium'}, 'PUT')[0], 200)
+            self.assertEqual(self.call('/api/settings')[1]['openai_writing_model'], 'gpt-6.1-terra')
+            project, folder, route = self.project()
+            project['requested_seconds'] = 5
+            (folder / 'project.json').write_text(json.dumps(project), encoding='utf8')
+            MockOllama.openai_queue = [self.ai_stream({'script': 'A simulated package response with sufficiently many narration words.',
+                                                       'visual_beats': [{'start_seconds': 0, 'end_seconds': 5}]})]
+            status, result = self.call(route + '/package', {'ai_provider': 'openai'}, 'POST')
+            self.assertEqual(status, 200, result)
+            request = MockOllama.openai_requests[-1]
+            self.assertEqual(request['model'], 'gpt-6.1-terra')
+            self.assertEqual(request['reasoning']['effort'], 'medium')
+            self.assertEqual(request['max_output_tokens'], budgets[0] * 2)
+            self.assertEqual(self.call('/api/settings', {'openai_writing_effort': 'extreme'}, 'PUT')[0], 400)
         finally:
             MockOllama.openai_queue = []
-            self.call('/api/settings', {'openai': ''}, 'PUT')
+            self.call('/api/settings', {'openai': '', 'openai_writing_model': '', 'openai_writing_effort': 'medium'}, 'PUT')
 
     def test_package_repairs_excess_camera_beats_once_with_explicit_limit(self):
         _, _, route = self.project()

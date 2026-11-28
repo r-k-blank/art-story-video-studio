@@ -37,7 +37,9 @@
                 <h3>API keys and models</h3>
                 <div class="settings-fields">
                   <label>OpenAI API key <span class="optional">API credit required</span><input id="openai-key-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" /></label>
-                  <label>OpenAI model<input id="openai-model-setting" type="text" placeholder="gpt-6-luna" /></label>
+                  <label>OpenAI model <span class="optional">image analysis, camera</span><input id="openai-model-setting" type="text" placeholder="gpt-6-luna" /></label>
+                  <label>OpenAI writing model <span class="optional">hooks, script, copy</span><input id="openai-writing-model-setting" type="text" placeholder="Same as OpenAI model" /></label>
+                  <label>Writing reasoning<select id="openai-writing-effort-setting"><option value="low">Low · fastest</option><option value="medium">Medium · better length and instructions</option><option value="high">High · slowest</option></select></label>
                   <label>Groq API key <span class="optional">free tier</span><input id="groq-key-input" type="password" placeholder="gsk_…" autocomplete="off" /></label>
                   <label>Groq model<input id="groq-model-setting" type="text" /></label>
                   <label>Gemini API key <span class="optional">optional fallback</span><input id="gemini-key-input" type="password" placeholder="AIzaSy…" autocomplete="off" /></label>

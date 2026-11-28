@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { callOpenAI, checkOpenAI, strictSchema } from '../openai-provider.js';
+import { callOpenAI, checkOpenAI, reasoningFor, reasoningOutputBudget, strictSchema } from '../openai-provider.js';
 import { creativePackageSchema, visionSchema, visionLimits, visionAnalysisIssues, safeAIError } from '../ai-output.js';
 
 const base = { apiKey: 'sk-proj-fake-secret', model: 'gpt-6-luna', signal: new AbortController().signal };
@@ -280,4 +280,23 @@ test('SSE and JSON response bodies are bounded and their readers close on overfl
     }), { headers: { 'content-type': contentType } }) }), /exceeded the supported size/);
     assert.equal(cancelled, true);
   }
+});
+
+test('reasoning effort reaches every GPT-5/GPT-6 tier and never older chat models', async () => {
+  for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-5.4-mini', 'gpt-5', 'o3']) assert.deepEqual(reasoningFor(model, 'medium'), { effort: 'medium' }, model);
+  for (const model of ['gpt-4o', 'gpt-4.1-mini', 'gpt-60x']) assert.equal(reasoningFor(model, 'medium'), undefined, model);
+  assert.equal(reasoningFor('gpt-6.2-sol'), undefined, 'no effort, no reasoning field');
+  let sent: any;
+  await callOpenAI({ ...base, model: 'gpt-6.2-sol', prompt: 'test', reasoningEffort: 'high', fetcher: async (_url, init) => { sent = JSON.parse(String(init?.body)); return reply({ status: 'completed', output: [message('{"ok":true}')] }); } });
+  assert.deepEqual(sent.reasoning, { effort: 'high' });
+  await callOpenAI({ ...base, model: 'gpt-4o', prompt: 'test', reasoningEffort: 'high', fetcher: async (_url, init) => { sent = JSON.parse(String(init?.body)); return reply({ status: 'completed', output: [message('{"ok":true}')] }); } });
+  assert.equal(sent.reasoning, undefined);
+});
+
+test('more reasoning gets a larger output allowance, within the limit', () => {
+  assert.equal(reasoningOutputBudget(7000, 'low'), 7000);
+  assert.equal(reasoningOutputBudget(7000, 'medium'), 14000);
+  assert.equal(reasoningOutputBudget(7000, 'high'), 21000);
+  assert.equal(reasoningOutputBudget(40000, 'high'), 64000);
+  assert.equal(reasoningOutputBudget(0, undefined), 4096);
 });

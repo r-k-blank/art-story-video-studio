@@ -99,24 +99,40 @@ async function request(options: Options, endpoint: string, init: RequestInit): P
   }
 }
 
+export type ReasoningEffort = "low" | "medium" | "high";
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
+/** The reasoning setting a model accepts: the GPT-5/GPT-6 and o-series models
+ * take reasoning.effort; older chat models (gpt-4o, gpt-4.1) reject it. */
+export function reasoningFor(model: string, effort?: ReasoningEffort) {
+  return effort && /^(gpt-5|gpt-6|o[1-9])(?:[.-]|$)/.test(String(model)) ? { effort } : undefined;
+}
+/** Reasoning tokens count against max_output_tokens, so more effort needs a
+ * larger allowance for the same visible answer. */
+export function reasoningOutputBudget(tokens: number, effort?: ReasoningEffort) {
+  const base = Math.max(1, Math.round(Number(tokens) || 4096));
+  return Math.min(64000, effort === "high" ? base * 3 : effort === "medium" ? base * 2 : base);
+}
+
 export async function checkOpenAI(options: Options) {
   const response = await request(options, `/models/${encodeURIComponent(options.model)}`, { method: "GET" });
   await readJson(response, options.signal);
   return { ok: true, model: options.model, message: "Key and model access verified. Generation and available credit are checked when you generate." };
 }
 
-export async function callOpenAI(options: Options & { prompt: string; imageBase64?: string; mimeType?: string; schema?: any; outputTokens?: number; reasoningEffort?: "low" | "medium"; onProgress?: ProgressHandler }) {
-  const initialBudget = Math.max(1, Number(options.outputTokens) || 4096);
+export async function callOpenAI(options: Options & { prompt: string; imageBase64?: string; mimeType?: string; schema?: any; outputTokens?: number; reasoningEffort?: ReasoningEffort;
+  /** Largest allowance for the one retry after a response stopped at its output limit. */
+  maxRetryTokens?: number; onProgress?: ProgressHandler }) {
+  const initialBudget = Math.max(1, Number(options.outputTokens) || 4096), retryCap = Math.max(16384, Number(options.maxRetryTokens) || 16384);
   try { return await callOpenAIAttempt({ ...options, outputTokens: initialBudget }); }
   catch (error: any) {
-    if (error?.incompleteReason !== "max_output_tokens" || initialBudget >= 16384) throw error;
-    const retryBudget = Math.min(16384, initialBudget * 2);
+    if (error?.incompleteReason !== "max_output_tokens" || initialBudget >= retryCap) throw error;
+    const retryBudget = Math.min(retryCap, initialBudget * 2);
     notify(options.onProgress, "thinking", 0);
     return callOpenAIAttempt({ ...options, outputTokens: retryBudget });
   }
 }
 
-async function callOpenAIAttempt(options: Options & { prompt: string; imageBase64?: string; mimeType?: string; schema?: any; outputTokens?: number; reasoningEffort?: "low" | "medium"; onProgress?: ProgressHandler }) {
+async function callOpenAIAttempt(options: Options & { prompt: string; imageBase64?: string; mimeType?: string; schema?: any; outputTokens?: number; reasoningEffort?: ReasoningEffort; onProgress?: ProgressHandler }) {
   const content: any[] = [{ type: "input_text", text: `${options.prompt}\nReturn JSON only.` }];
   if (options.imageBase64) content.push({ type: "input_image", image_url: `data:${options.mimeType || "image/jpeg"};base64,${options.imageBase64}`, detail: "high" });
   notify(options.onProgress, "connecting", 0);
@@ -124,7 +140,7 @@ async function callOpenAIAttempt(options: Options & { prompt: string; imageBase6
     method: "POST",
     body: JSON.stringify({
       model: options.model, store: false, stream: true,
-      ...(/^gpt-6-luna(?:$|-)/.test(options.model) && options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
+      ...(reasoningFor(options.model, options.reasoningEffort) ? { reasoning: reasoningFor(options.model, options.reasoningEffort) } : {}),
       input: [{ role: "user", content }],
       max_output_tokens: options.outputTokens || 4096,
       text: { format: options.schema
