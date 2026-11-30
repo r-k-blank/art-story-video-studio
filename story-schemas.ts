@@ -12,8 +12,9 @@ export type EvidenceClaimInput = { claim_id?: string; kind: ClaimKind; text: str
   source_refs: SourceReference[]; editor_verified: boolean; state?: "disputed" };
 export type StoredEvidenceClaim = Omit<EvidenceClaimInput, "claim_id"> & { claim_id: string; image_version: string; analysis_version: string };
 export type EvidenceClaim = Omit<StoredEvidenceClaim, "state"> & { state: ClaimState; issues: string[]; support_note: string; origin: "editor" | "visual_analysis" };
+/** `full_text` (the whole article, when research kept it) is only searched for the passages the editor's directives point at. */
 export type EvidenceSource = { source_id: string; source_version: string; title: string; url: string; extract: string;
-  conflicting: boolean; editor_supplied: boolean };
+  conflicting: boolean; editor_supplied: boolean; full_text?: string };
 export type EvidenceRegion = { region_id: string; label: string; region_version: string;
   box: { x: number; y: number; width: number; height: number } | null };
 export type EvidencePack = {

@@ -53,6 +53,11 @@ Verificările automate resping descrierile care încep cu „Discover” sau „
 
 **Cercetarea găsește articolul despre tablou:** dintre rezultatele Wikipedia este ales articolul care se prezintă, în primele rânduri, ca o operă de artă și îl numește pe artist. Rangul în căutare nu mai decide; paginile de tip „1851 in Russia” sau listele sunt excluse. Un titlu tradus diferit (de exemplu „Inspecting a Bride in a Merchant's House” pentru „Major's marriage proposal”) este găsit prin căutarea exactă în textul articolului. Din articol se păstrează identificarea, apoi secțiunile care descriu scena și sensul ei (Description, Plot, Composition, Characters, Interpretation), apoi restul introducerii și istoria; studiile, reproducerile și bibliografia sunt lăsate deoparte. Dacă nu există un articol despre acest tablou, aplicația o spune lângă surse, iar scriitorul primește avertismentul până când adaugi o sursă proprie.
 
+Câteva reguli pentru alegerea articolului:
+- Pagina pictorului nu este luată niciodată drept articolul despre tablou, chiar dacă scrie „His best-known painting is …”.
+- Un articol cu exact titlul tabloului câștigă clar în fața paginilor care doar îl menționează (de exemplu *Portrait of Théodore Géricault*). Excepție: titlurile cu precizare de film sau roman între paranteze.
+- Textul complet al articolului rămâne pe calculator, lângă extras. Nu este trimis întreg la AI; din el sunt luate doar propozițiile la care trimit directivele tale.
+
 **Structura scenariului (fluxul de poveste):** hook → prima descoperire în circa 8 secunde → pași care răspund fiecare la întrebarea lăsată de cel dinainte și deschid una nouă → o singură **întorsătură** („turn”) în a doua jumătate, faptul care schimbă felul în care citești scena → **finalul**: răspunsul la întrebare într-o propoziție simplă, ideea principală a tabloului și o frază scurtă care trimite privirea înapoi la primul cadru, pentru buclă. Întrebarea centrală privește oamenii și ce se întâmplă între ei, nu un obiect izolat. Verificări locale resping finalurile care se încheie cu un disclaimer („does not prove”, „we may never know”) sau care repetă o frază anterioară. În camera poveștii, întorsătura începe cu o tăietură spre dovada ei când schimbă subiectul.
 
 **Verificarea editorială:** o cerere separată compară scenariul nou cu dovezile. Dacă găsește afirmații nesusținute, scenariul este rescris automat o singură dată, primind acele observații, iar varianta nouă este verificată din nou. Eroarea apare numai dacă și varianta rescrisă este respinsă; scenariul salvat rămâne neschimbat. Revizuirea adaugă două cereri AI, care pot fi taxate de furnizorul cloud.
@@ -80,7 +85,9 @@ Avoid: masterpiece, secret
 - **Ce se întâmplă dacă o directivă nu poate fi îndeplinită:** hook-ul, finalul și faptele cerute sunt cerute în prompt și, dacă lipsesc, încă o dată într-o singură cerere de corectare. Dacă modelul tot nu le poate scrie fără să inventeze, draftul valid este păstrat, iar lângă hook-uri și scenariu apare ce nu a fost îndeplinit. O dorință nu te costă niciodată tot draftul.
 - **Ce verifică Studio în surse:** fiecare directivă este căutată în extrasele surselor.
   - Ce nu apare în nicio sursă este semnalat sub notițe („Not in your sources yet”) și nu este cerut modelului.
-  - Propozițiile din surse care susțin hook-ul sau faptele cerute sunt trimise modelului ca citate posibile, chiar dacă se află departe în articol, dincolo de bucata obișnuită de 3.200 de caractere.
+  - Propozițiile din surse care susțin hook-ul sau faptele cerute sunt trimise modelului ca citate posibile. Ele sunt căutate în tot articolul, deci și în secțiunile pe care extrasul le lasă deoparte (de exemplu „Research and preparatory studies”).
+  - O idee fără nume proprii („Hook: To paint this raft, he filled his studio with body parts.”) este căutată după cuvintele ei, inclusiv formele apropiate („bodies” ≈ „body”). Cuvintele rare contează mai mult decât cele repetate în tot articolul, cum ar fi „raft”.
+  - Fără ghilimele, hook-ul este o idee: modelul scrie un hook construit pe ea. Cu ghilimele, modelul folosește exact cuvintele tale sau le adaptează minimal la ce spun sursele.
   - Nici o directivă nu trece peste regulile de dovezi. Pentru fapte complexe, adaugă-le ca afirmații („claims”) în panoul de dovezi.
 - Textul vorbit nu are voie să vorbească despre „surse” sau „dovezi” („not connected in the supplied sources”); o asemenea frază este trimisă înapoi la corectare.
 

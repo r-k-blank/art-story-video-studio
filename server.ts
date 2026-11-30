@@ -31,7 +31,8 @@ import { HOOK_CRAFT, SPOKEN_STYLE, editorDirectivesBlock, editorHookUsable, narr
 import { applyTitleDirective, directivesReport, directivesSummary, hasDirectives, parseEditorialDirectives } from "./editorial-directives.js";
 /** The research extracts the editor's directives are checked against. */
 const projectDirectiveSources = (project: any) => (Array.isArray(project?.research?.sources) ? project.research.sources : [])
-  .filter((source: any) => typeof source?.summary === "string").map((source: any) => ({ title: String(source.title || ""), extract: source.summary }));
+  .filter((source: any) => typeof source?.summary === "string")
+  .map((source: any) => ({ title: String(source.title || ""), extract: typeof source.full_text === "string" && source.full_text.length > source.summary.length ? source.full_text : source.summary }));
 import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents, emphasisTerms, phraseEmphasis, headlineLayout, KINETIC_POP, EMPHASIS_STYLE, HEADLINE_STYLE } from "./app/static/caption-layout.js";
 import { resolveHeadline, resolveShorts, shortsPresetPresentation } from "./shorts-preset.js";
 import { motionSfxReport, motionSfxTrack, planMotionSfx } from "./motion-sfx.js";
@@ -556,6 +557,9 @@ function publicProject(project: any): any {
   const hasSrt = Boolean(project.captions) && fs.existsSync(srtPath);
 
   const result = { ...project };
+  // The whole article stays on the server: only directive checks search it.
+  if (Array.isArray(project.research?.sources)) result.research = { ...project.research,
+    sources: project.research.sources.map(({ full_text, ...source }: any) => full_text ? { ...source, has_full_text: true } : source) };
   const directives = parseEditorialDirectives(project.manual_notes);
   if (hasDirectives(directives)) {
     const sources = project.research ? projectDirectiveSources(project) : undefined;
@@ -1976,6 +1980,7 @@ app.put("/api/projects/:project_id/research-sources", (req, res, next) => {
     if (!project.research || !project.analysis) throw inputError("Analyze the image before editing research sources.");
     const sources = req.body.sources;
     if (!Array.isArray(sources) || sources.length > 20) throw inputError("Supply up to 20 research sources.");
+    const previous: any[] = Array.isArray(project.research.sources) ? project.research.sources : [];
     project.research.sources = sources.map((source: any) => {
       let url: URL;
       try { url = new URL(String(source.url || "")); } catch { throw inputError("Enter a valid source URL."); }
@@ -1983,7 +1988,9 @@ app.put("/api/projects/:project_id/research-sources", (req, res, next) => {
       const title = String(source.title || "").trim();
       const summary = String(source.summary || "").trim();
       if (!title || !summary || title.length > 300 || summary.length > 15000) throw inputError("Each source needs a title and an excerpt of up to 15,000 characters.");
-      return { title, url: url.href, summary, method: "editor-supplied excerpt", reviewed: true };
+      // An unchanged extract keeps its article's full text, so the editor's directives can still reach it.
+      const kept = previous.find(item => item?.url === url.href && item?.summary === summary && typeof item?.full_text === "string")?.full_text;
+      return { title, url: url.href, summary, method: "editor-supplied excerpt", reviewed: true, ...(kept ? { full_text: kept } : {}) };
     });
     project.research.reviewed = true;
     if (project.package) project.package_history = [...(project.package_history || []), { package: project.package, saved_at: new Date().toISOString() }].slice(-12);

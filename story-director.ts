@@ -7,7 +7,8 @@ import { EVIDENCE_RULES, HOOK_CRAFT, HOOK_FAMILIES, SPOKEN_STYLE, editorialNotes
   narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock, sentences, unintroducedNames, editorHookUsable, narrationPreferences } from "./content-prompts.js";
 import { applyTitleDirective, directiveBriefIssues, evidenceSentences, parseEditorialDirectives, preferredHookId, type DirectiveSource, type EditorialDirectives } from "./editorial-directives.js";
 /** The source extracts the editor's directives are checked against. */
-const directiveSources = (pack: EvidencePack): DirectiveSource[] => pack.sources.filter(source => !source.conflicting).map(source => ({ title: source.title, extract: source.extract }));
+// The whole article when research kept it: a directive may point at a fact past the stored extract.
+const directiveSources = (pack: EvidencePack): DirectiveSource[] => pack.sources.filter(source => !source.conflicting).map(source => ({ title: source.title, extract: source.full_text ?? source.extract }));
 /** The evidence pack with what the editor's hook and Include: items point at, so their passages stay quotable. */
 export function withEditorFocus(pack: EvidencePack, notes: unknown): EvidencePack {
   const d = parseEditorialDirectives(notes);
@@ -40,11 +41,18 @@ export function usableClaims(pack: EvidencePack) {
 // The sentences the editor's directives point at (pack.focus) are added after the clipped extract,
 // so a fact the editor asked for is quotable even when it sits late in a long article.
 const QUOTED_SOURCES = 4, QUOTED_EXTRACT_CHARACTERS = 3200, FOCUS_PASSAGES = 3;
+// Packs are never changed after they are built, and validators ask for the quotable sources once per hook or beat.
+const quotableCache = new WeakMap<EvidencePack, ReturnType<typeof computeQuotableSources>>();
 export function quotableSources(pack: EvidencePack) {
+  let result = quotableCache.get(pack);
+  if (!result) { result = computeQuotableSources(pack); quotableCache.set(pack, result); }
+  return result;
+}
+function computeQuotableSources(pack: EvidencePack) {
   const focus = pack.focus ?? [];
   const passagesIn = (extract: string) => [...new Set(focus.flatMap(value => evidenceSentences(value, [{ title: "", extract }]).map(item => item.sentence)))];
   return pack.sources.filter(source => !source.conflicting && source.extract.trim())
-    .map(source => ({ source, passages: passagesIn(source.extract) }))
+    .map(source => ({ source, passages: passagesIn(source.full_text ?? source.extract) }))
     .sort((a, b) => Number(b.source.editor_supplied) - Number(a.source.editor_supplied) || Number(b.passages.length > 0) - Number(a.passages.length > 0))
     .slice(0, QUOTED_SOURCES)
     .map(({ source, passages }) => {
@@ -54,7 +62,8 @@ export function quotableSources(pack: EvidencePack) {
     });
 }
 const sourceRefsSchema = (ids: string[]) => list(object({ source_id: enumeration(ids), quote: string(300) }), 0, 3);
-const fold = (value: string) => value.normalize("NFKC").replace(/[‘’`´]/g, "'").replace(/[“”]/g, '"')
+// Spacing, curly quotes, dashes and diacritics ("Gericault" for "Géricault") are tolerated; words are not.
+const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").normalize("NFKC").replace(/[‘’`´]/g, "'").replace(/[“”]/g, '"')
   .replace(/[‐-―−]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
 /** A quoted source passage must be copied word for word from the extract the model saw. */
 export function sourceQuoteIssues(refs: unknown, pack: EvidencePack): string[] {
@@ -66,7 +75,9 @@ export function sourceQuoteIssues(refs: unknown, pack: EvidencePack): string[] {
     const source = ref && typeof ref === "object" ? sources.get(ref.source_id) : undefined;
     if (!source) { issues.push(`source_refs may only use the supplied source IDs: ${[...sources.keys()].join(", ")}.`); continue; }
     const quote = typeof ref.quote === "string" ? fold(ref.quote) : "";
-    if (quote.length < 12 || quote.length > 300 || !fold(source.extract).includes(quote)) issues.push("Each source quote must be copied word for word from its source extract (12–300 characters); do not paraphrase it.");
+    // The rejected quote is named, so the one repair request can fix that quote instead of guessing.
+    if (quote.length < 12 || quote.length > 300 || !fold(source.extract).includes(quote))
+      issues.push(`Each source quote must be copied word for word from its source extract (12–300 characters); do not paraphrase it. Not found in "${source.title}": ${JSON.stringify(String(ref.quote ?? "").slice(0, 90))}.`);
   }
   return issues;
 }

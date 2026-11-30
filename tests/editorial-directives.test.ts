@@ -108,6 +108,23 @@ test("directives are checked against the sources: supported ones get their quote
   assert.equal(editorHookStatus(hooks, d, sources)?.status, "not_used");
 });
 
+test("a hook idea without names finds the source sentence that supports it, rare words first", () => {
+  const idea = parseEditorialDirectives("Hook: To paint this raft, he filled his studio with body parts.");
+  // "To" opens the sentence: it is not a name, so the idea is matched by its words.
+  assert.deepEqual(keyWords(idea.hook!.text), ["paint", "raft", "filled", "studio", "body", "parts"]);
+  const article = [{ title: "The Raft of the Medusa", extract: [
+    "The Raft of the Medusa is an oil painting by Géricault.", "Géricault painted the raft in a large studio.",
+    "The raft was built by the crew from the frigate's masts.", "Survivors on the raft painted signals on cloth.",
+    "He made sketches of bodies in the morgue and brought severed limbs back to his studio to study their decay.",
+    "The painting was exhibited in London in 1820."].join(" ") }];
+  assert.match(evidenceSentences(idea.hook!.text, article, 1)[0].sentence, /severed limbs back to his studio/, "rare words outweigh the words every sentence repeats");
+  assert.ok(carries("To paint this raft, Géricault brought severed limbs back to his studio.", idea.hook!.text), "a hook keeping half of the idea's words counts");
+  assert.ok(!carries("Look at the raft.", idea.hook!.text));
+  // A capitalised first word followed by another name is still a name.
+  assert.deepEqual(keyWords("Taylor Swift put this painting on her album cover."), ["taylor", "swift"]);
+  assert.deepEqual(keyWords("A portrait of Jean-Louis Géricault"), ["jean", "louis", "gericault"]);
+});
+
 test("spoken text never talks about the sources", () => {
   const meta = "Taylor Swift and this painting are not connected in the supplied sources.";
   assert.ok(hookTextIssues(meta).some(issue => /never talk about the sources/.test(issue)));

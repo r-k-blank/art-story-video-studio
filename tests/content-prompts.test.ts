@@ -72,4 +72,8 @@ test("a name in the turn must say who the person is to the story", () => {
   assert.deepEqual(unintroducedNames("Anna Landolt, the woman he loved, sat for it. Later Landolt married.", "Later Landolt married.", known), [], "introduced earlier in the script");
   assert.deepEqual(unintroducedNames("It was shown at the Royal Academy in London in 1782.", "It was shown at the Royal Academy in London in 1782.", known), [], "places are not people");
   assert.deepEqual(unintroducedNames("Then Anna Landolt married someone else.", "Then Anna Landolt married someone else.", known), ["Anna Landolt"]);
+  // Found with The Raft of the Medusa (30 November 2026): an adjective or a ship after an article is not a person.
+  const medusa = "On the barrel, an African crew member waves his cloth. Days later the Argus finally saw them, and Black survivors stood among the living.";
+  assert.deepEqual(unintroducedNames(medusa, medusa, { artist: "Théodore Géricault", title: "The Raft of the Medusa" }), []);
+  assert.deepEqual(unintroducedNames("Then Jean Charles waves his cloth.", "Then Jean Charles waves his cloth.", known), ["Jean Charles"], "a person still needs an introduction");
 });

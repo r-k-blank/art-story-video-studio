@@ -173,7 +173,9 @@ const LEADING_WORDS = new Set(["then", "but", "and", "so", "later", "here", "the
 // Capitalised words that are not people.
 const NOT_NAMES = new Set(["I", "God", "Christ", "Bible", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February",
   "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Royal", "Academy", "Museum", "Gallery", "Church",
-  "English", "French", "German", "Italian", "Spanish", "Dutch", "Swiss", "Roman", "Greek", "Victorian", "Renaissance", "Baroque", "Gothic"]);
+  "English", "French", "German", "Italian", "Spanish", "Dutch", "Swiss", "Roman", "Greek", "Victorian", "Renaissance", "Baroque", "Gothic",
+  "British", "American", "African", "Haitian", "Russian", "European", "Asian", "Arab", "Black", "White", "Catholic", "Protestant", "Christian", "Jewish",
+  "Muslim", "Romantic", "Romanticism", "Neoclassical", "Impressionist"]);
 
 /** Names a first-time viewer cannot place: a person named in the given passage
  * (other than the artist or words of the title), not introduced earlier in the
@@ -199,6 +201,8 @@ export function unintroducedNames(script: string, passage: string, known: { arti
     if (!meaningful.length || (sentenceStart && meaningful.length < 2)) continue;
     // One word after a preposition of place is a place ("in London"), not a person.
     if (meaningful.length === 1 && PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase())) continue;
+    // One word after an article is a thing or an adjective ("the Argus", "the approaching Argus", "an African crew member"), not a person.
+    if (meaningful.length === 1 && /(?:^|\s)(?:a|an|the)\s+(?:\p{Ll}[\p{L}-]*\s+)?$/iu.test(preceding)) continue;
     // Introduced earlier in the script: any of its words already spoken as a word.
     const earlierWords = new Set(before.split(/[^\p{L}'’-]+/u).filter(Boolean));
     if (meaningful.some(word => earlierWords.has(word))) continue;

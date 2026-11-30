@@ -2,11 +2,16 @@
  * its content and keep the parts that tell its story. The HTTP transport is
  * injected (server.ts supplies it; tests supply recorded responses). */
 
-export type WikiCandidate = { title: string; query: string; rank: number; intro?: string };
+/** `fromArtist` stays true for a page the artist search returned, even when the exact-title search also returned it. */
+export type WikiCandidate = { title: string; query: string; rank: number; intro?: string; fromArtist?: boolean };
 
 // Lists, year pages and portals never describe one painting.
 const NON_ARTICLE = /^(list of |lists of |category:|portal:|template:|timeline of )|\bin \d{3,4}$|^\d{3,4}s? in /i;
 const ARTWORK_CUE = /\b(painting|painted|oil on canvas|on canvas|on panel|tempera|fresco|watercolou?r|gouache|triptych|diptych|altarpiece|mural|panel painting|engraving|etching|drawing|sculpture)\b/i;
+// A biography opens by saying who the person was ("was a French painter and lithographer"). The words
+// between "was a" and "painter" are adjectives, never "painting", "by" or "of": "is a painting by the
+// French painter" is an artwork.
+const BIOGRAPHY_LEAD = /^[^.]{0,400}?\b(?:was|is) an? (?:(?!(?:painting|portrait|work|by|of)\b)[\p{L}'-]+ ){0,6}?(?:painter|artist|sculptor|printmaker|lithographer|engraver|illustrator|draughtsman)\b/iu;
 const STOP = new Set(["the", "a", "an", "of", "in", "on", "at", "and", "with", "for", "to", "from", "by", "his", "her", "its"]);
 
 const fold = (value: unknown) => String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -29,6 +34,8 @@ export function isNonArticle(title: string, intro = ""): boolean {
 export function scoreArtworkCandidate(candidate: WikiCandidate, artist: string, artworkTitle: string, titleQuery: string, artistArticle = ""): number | null {
   const intro = candidate.intro || "";
   if (!intro || isNonArticle(candidate.title, intro) || fold(candidate.title) === fold(artistArticle)) return null;
+  // The artist's own article names the painting ("His best-known painting is …") but is not about it.
+  if (words(candidate.title).join(" ") === words(artist).join(" ") || BIOGRAPHY_LEAD.test(intro)) return null;
   const lead = intro.slice(0, 450);
   if (!ARTWORK_CUE.test(lead)) return null;
   const surname = artistSurname(artist);
@@ -40,8 +47,13 @@ export function scoreArtworkCandidate(candidate: WikiCandidate, artist: string, 
   // Any other candidate (another painting by the same artist) must share at
   // least half of the title's meaningful words.
   if (candidate.query !== titleQuery && overlap < Math.max(1, Math.ceil(titleWords.size / 2))) return null;
+  // An article titled exactly like the artwork outranks pages that only mention it. A disambiguation in
+  // brackets must name the painting or its artist ("Ophelia (Millais)"), never a film or a novel.
+  const bracket = /\s*\(([^)]*)\)\s*$/.exec(candidate.title)?.[1];
+  const titled = words(artworkTitle).length > 0 && words(candidate.title.replace(/\s*\([^)]*\)\s*$/, "")).join(" ") === words(artworkTitle).join(" ")
+    && (bracket === undefined || /painting/i.test(bracket) || (!!surname && words(bracket).includes(surname)));
   return (candidate.query === titleQuery ? 6 : 0) + Math.min(4, overlap) * 2 + Math.max(0, 5 - candidate.rank)
-    + (fold(intro).includes(fold(artworkTitle).trim()) && artworkTitle.trim() ? 4 : 0);
+    + (fold(intro).includes(fold(artworkTitle).trim()) && artworkTitle.trim() ? 4 : 0) + (titled ? 8 : 0);
 }
 
 export function pickArtworkArticle(candidates: WikiCandidate[], artist: string, artworkTitle: string, titleQuery: string, artistArticle = ""): WikiCandidate | null {
@@ -93,7 +105,10 @@ export function storyExtract(fullText: string, max = 6000): string {
 }
 
 export type WikiQuery = (params: Record<string, string>) => Promise<any>;
-export type ResearchSource = { title: string; url: string; summary: string; query: string; role: "artwork" | "artist" };
+/** `full_text` is the whole artwork article: never sent to a model as a whole, only searched for the
+ * sentences the editor's directives point at (see `withEditorFocus` in story-director.ts). */
+export type ResearchSource = { title: string; url: string; summary: string; query: string; role: "artwork" | "artist"; full_text?: string };
+export const FULL_TEXT_CHARACTERS = 100000;
 export const wikipediaUrl = (title: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 export function cleanWikipediaText(text: string): string {
   if (!text) return "";
@@ -116,8 +131,9 @@ export async function collectWikipediaResearch(artist: string, artworkTitle: str
       if (!results.length) errors.push(`No English Wikipedia result for: ${term}`);
       for (const [rank, result] of results.entries()) {
         const existing = candidates.find(candidate => candidate.title === result.title);
-        if (!existing) candidates.push({ title: String(result.title), query: term, rank });
-        // A page the exact-title search also returns keeps that stronger provenance.
+        if (!existing) candidates.push({ title: String(result.title), query: term, rank, fromArtist: term === artist });
+        // A page the exact-title search also returns keeps that stronger provenance,
+        // and stays a candidate for the artist's own article.
         else if (term === titleQuery) { existing.query = term; existing.rank = rank; }
       }
       return results.length;
@@ -152,13 +168,16 @@ export async function collectWikipediaResearch(artist: string, artworkTitle: str
   }
 
   const sources: ResearchSource[] = [];
-  const artistArticle = pickArtistArticle(candidates.filter(candidate => candidate.query === artist), artist);
+  const artistArticle = pickArtistArticle(candidates.filter(candidate => candidate.fromArtist), artist);
   const artwork = title ? pickArtworkArticle(candidates, artist, title, titleQuery, artistArticle?.title) : null;
   if (artwork) {
     try {
       const page = Object.values((await query({ action: "query", prop: "extracts", explaintext: "1", redirects: "1", titles: artwork.title }))?.query?.pages || {})[0] as any;
-      const summary = cleanWikipediaText(storyExtract(String(page?.extract || artwork.intro || ""), 6000));
-      if (summary) sources.push({ title: page?.title || artwork.title, url: wikipediaUrl(page?.title || artwork.title), summary, query: artwork.query, role: "artwork" });
+      const article = String(page?.extract || artwork.intro || "");
+      const summary = cleanWikipediaText(storyExtract(article, 6000));
+      const full = cleanWikipediaText(article.replace(/\n={2,}[^=\n]*?(references|notes|citations|bibliography|external links|further reading|see also)[^=\n]*={2,}[\s\S]*$/i, "")).slice(0, FULL_TEXT_CHARACTERS);
+      if (summary) sources.push({ title: page?.title || artwork.title, url: wikipediaUrl(page?.title || artwork.title), summary, query: artwork.query, role: "artwork",
+        ...(full.length > summary.length ? { full_text: full } : {}) });
     } catch (err: any) {
       errors.push(`Could not read the Wikipedia article '${artwork.title}': ${err.message}`);
     }

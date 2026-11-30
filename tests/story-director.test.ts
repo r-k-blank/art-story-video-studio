@@ -133,6 +133,11 @@ test("a fact the editor's directives ask for stays quotable even when it sits pa
   assert.ok(extract.endsWith(`[…] ${late}`));
   assert.deepEqual(sourceQuoteIssues([{ source_id: plain.sources[0].source_id, quote: late }], focused), [], "the editor's fact can be quoted word for word");
   assert.equal(withEditorFocus(plain, "Tone: calm"), plain, "notes without a hook or Include: change nothing");
+  // Diacritics are tolerated like spacing; a rejected quote is named for the repair request.
+  const accented = setup(); accented.p.research.sources = [{ title: "Article", url: "https://encyclopedia.example/raft", summary: "Géricault brought severed limbs back to his studio to study their decay." }];
+  const raft = buildEvidencePack(accented.p);
+  assert.deepEqual(sourceQuoteIssues([{ source_id: raft.sources[0].source_id, quote: "Gericault brought severed limbs back to his studio" }], raft), []);
+  assert.match(sourceQuoteIssues([{ source_id: raft.sources[0].source_id, quote: "Gericault filled his studio with body parts" }], raft)[0], /Not found in "Article": "Gericault filled his studio/);
 });
 function narrative() {
   const fixture = setup(), parts = [fixture.brief.hooks[0].text,

@@ -34,8 +34,9 @@ function sourcesOf(project: any, warnings: string[]): EvidenceSource[] {
     const source_id = `source-${stableEvidenceHash([url.href, title]).slice(0, 24)}`;
     const source_version = stableEvidenceHash({ title, url: url.href, extract });
     const seen = versions.get(source_id) || new Set<string>(); seen.add(source_version); versions.set(source_id, seen);
+    const full_text = typeof raw.full_text === "string" && raw.full_text.length > extract.length && raw.full_text.length <= 100000 && unicode(raw.full_text) ? raw.full_text : undefined;
     if (!sources.has(source_id)) sources.set(source_id, { source_id, source_version, title, url: url.href, extract,
-      conflicting: false, editor_supplied: /editor/i.test(String(raw.method || "")) });
+      conflicting: false, editor_supplied: /editor/i.test(String(raw.method || "")), ...(full_text ? { full_text } : {}) });
   }
   for (const source of sources.values()) {
     const seen = versions.get(source.source_id)!;

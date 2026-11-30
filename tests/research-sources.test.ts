@@ -110,6 +110,37 @@ test("candidate scoring rejects year pages, disambiguation, other artists and un
   assert.ok((score("The Fresh Cavalier") ?? 0) > (score("Major's marriage proposal") ?? 0));
 });
 
+test("the artist's biography is never taken for the artwork, even when the title search also returns it", async () => {
+  // Live results on 30 November 2026, shortened: both searches list the artist's page first.
+  const intros: Record<string, string> = {
+    "Théodore Géricault": "Jean-Louis André Théodore Géricault (French: [ʒɑ̃lwi ɑ̃dʁe teɔdɔʁ ʒeʁiko]; 26 September 1791 – 26 January 1824) was a French painter and lithographer. His best-known painting is The Raft of the Medusa.",
+    "Portrait of Théodore Géricault": "Portrait of Théodore Géricault is an 1823 portrait painting by the French artist Horace Vernet depicting his friend and fellow painter Théodore Géricault. Best known for his 1819 painting The Raft of the Medusa, Géricault was a prominent figure in the rising movement of Romanticism.",
+    "The Raft of the Medusa": "The Raft of the Medusa (French: Le Radeau de la Méduse)—originally titled Scène de Naufrage (Shipwreck Scene)—is an oil painting of 1818–1819 by the French Romantic painter and lithographer Théodore Géricault (1791–1824).",
+    "Le Radeau de la Méduse (film)": "Le Radeau de la Méduse (English: The Raft of the Medusa) is a French film by Iranian film director Iradj Azimi. It is based on the 1816 wreck and the 1819 painting by Théodore Géricault.",
+    "Monomaniac of Envy": "Monomaniac of Envy is an oil-on-canvas painting by the French Romantic artist Théodore Géricault.",
+  };
+  const article = `${intros["The Raft of the Medusa"]}\n\n\n== Execution ==\n\n\n=== Research and preparatory studies ===\nHe made sketches of bodies in the morgue of the Hospital Beaujon and brought severed limbs back to his studio to study their decay.\n\n\n== Citations ==\nReference list.`;
+  const query: WikiQuery = async (params) => {
+    if (params.list === "search") return { query: { search: (params.srsearch === "Théodore Géricault"
+      ? ["Théodore Géricault", "Portrait of Théodore Géricault", "The Raft of the Medusa", "Monomaniac of Envy"]
+      : ["Théodore Géricault", "The Raft of the Medusa", "Portrait of Théodore Géricault", "Le Radeau de la Méduse (film)"]).map(title => ({ title })) } };
+    const titles = String(params.titles).split("|");
+    return { query: { pages: Object.fromEntries(titles.map((title, index) => [String(index), { title, extract: params.exintro ? intros[title] || "" : title === "The Raft of the Medusa" ? article : intros[title] || "" }])) } };
+  };
+  const research = await collectWikipediaResearch("Théodore Géricault", "The Raft of the Medusa", query);
+  assert.deepEqual(research.sources.map(source => [source.role, source.title]), [["artwork", "The Raft of the Medusa"], ["artist", "Théodore Géricault"]]);
+  // The whole article is kept beside the extract (without its references), for the editor's directives.
+  const artwork = research.sources[0];
+  assert.doesNotMatch(artwork.summary, /severed limbs/, "the extract leaves out the preparatory studies");
+  assert.match(artwork.full_text!, /severed limbs back to his studio/);
+  assert.doesNotMatch(artwork.full_text!, /Reference list/);
+  const titleQuery = "\"The Raft of the Medusa\" Théodore Géricault";
+  const score = (title: string) => scoreArtworkCandidate({ title, query: titleQuery, rank: 0, intro: intros[title] }, "Théodore Géricault", "The Raft of the Medusa", titleQuery);
+  assert.equal(score("Théodore Géricault"), null, "a biography that names the painting is not about it");
+  assert.ok((score("The Raft of the Medusa") ?? 0) >= (score("Portrait of Théodore Géricault") ?? 0) + 8, "the article titled like the artwork wins clearly, not by search rank");
+  assert.ok((score("The Raft of the Medusa") ?? 0) > (score("Le Radeau de la Méduse (film)") ?? 0));
+});
+
 test("the story extract keeps whole sentences within its limit", () => {
   const extract = storyExtract(MAJOR_FULL, 300);
   assert.ok(extract.length <= 300);

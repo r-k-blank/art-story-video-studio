@@ -67,21 +67,39 @@ const STOP = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at
   "connect", "link", "hook", "first", "line", "sentence", "video", "painting", "viewer", "viewers", "then", "than", "into", "how", "why", "what", "who"]);
 const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[’']/g, "'");
 const words = (value: string) => (fold(value).match(/[\p{L}\p{N}']+/gu) || []).map(word => word.replace(/'s$/, ""));
-/** The words that identify what a direction or fact is about: names and numbers first. */
-export function keyWords(value: string): string[] {
-  const names = (value.match(/\b\p{Lu}[\p{L}'’-]+/gu) || []).map(word => fold(word).replace(/'s$/, "")).filter(word => !STOP.has(word));
-  const numbers = value.match(/\b\d{2,4}\b/g) || [];
-  if (names.length || numbers.length) return [...new Set([...names, ...numbers])];
-  return [...new Set(words(value).filter(word => word.length > 3 && !STOP.has(word)))];
+/** A light English stem, so "bodies" matches "body" and "filled" matches "fill"; both sides are stemmed alike. */
+export function stem(word: string): string {
+  if (word.length <= 4 || /\d/.test(word)) return word;
+  if (/(ies|ied)$/.test(word)) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("ing") && word.length > 5) return word.slice(0, -3);
+  if (word.endsWith("ed") && word.length > 5) return word.slice(0, -2);
+  if (/(ss|x|ch|sh)es$/.test(word)) return word.slice(0, -2);
+  if (word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
+  return word;
 }
+/** The words that identify what a direction or fact is about. Names and numbers come first; a capital at the
+ * start of a sentence is a name only when another capitalised word follows ("Taylor Swift", not "To paint"). */
+function keyInfo(value: string): { key: string[]; names: boolean } {
+  const tokens = value.match(/[\p{L}\p{N}'’-]+|[.!?:;]/gu) || [];
+  const names: string[] = [];
+  tokens.forEach((token, index) => {
+    if (!/^\p{Lu}/u.test(token)) return;
+    const initial = index === 0 || /^[.!?:;]$/.test(tokens[index - 1]);
+    if (initial && !/^\p{Lu}/u.test(tokens[index + 1] || "")) return;
+    for (const part of fold(token).replace(/'s$/, "").split("-")) if (part && !STOP.has(part)) names.push(part);
+  });
+  const numbers = value.match(/\b\d{2,4}\b/g) || [];
+  if (names.length || numbers.length) return { key: [...new Set([...names, ...numbers])], names: true };
+  return { key: [...new Set(words(value).filter(word => word.length > 3 && !STOP.has(word)))], names: false };
+}
+export const keyWords = (value: string): string[] => keyInfo(value).key;
 /** True when text carries the key words: all names and numbers, or at least half of the plain words. */
 export function carries(text: string, value: string): boolean {
-  const key = keyWords(value);
+  const { key, names } = keyInfo(value);
   if (!key.length) return true;
-  const spoken = new Set(words(text));
-  const found = key.filter(word => spoken.has(word)).length;
-  const hasNames = /\b\p{Lu}|\b\d{2,4}\b/u.test(value);
-  return hasNames ? found === key.length : found >= Math.ceil(key.length / 2);
+  const spoken = new Set(words(text).map(stem));
+  const found = key.filter(word => spoken.has(stem(word))).length;
+  return names ? found === key.length : found >= Math.ceil(key.length / 2);
 }
 const same = (a: string, b: string) => clean(fold(a).replace(/[“”„«»]/g, '"')) === clean(fold(b).replace(/[“”„«»]/g, '"'));
 const containsPhrase = (text: string, phrase: string) => {
@@ -90,20 +108,27 @@ const containsPhrase = (text: string, phrase: string) => {
 };
 
 export type DirectiveSource = { title: string; extract: string };
-/** Source sentences that mention what a directive names (all its names, or most of its words). */
+/** Source sentences that support a directive. With names: every name, in source order. Without names
+ * (an idea such as "he filled his studio with body parts"): at least two of its words, ranked so that
+ * rare words count more than words the whole article repeats ("raft", "painted"). */
 export function evidenceSentences(value: string, sources: DirectiveSource[] = [], limit = 2): { title: string; sentence: string }[] {
-  const found: { title: string; sentence: string }[] = [];
-  for (const source of sources) {
-    for (const sentence of String(source.extract || "").split(/(?<=[.!?])\s+|\n+/)) {
-      if (sentence.trim().length > 20 && carries(sentence, value)) found.push({ title: source.title, sentence: clean(sentence) });
-      if (found.length >= limit) return found;
-    }
-  }
-  return found;
+  const { key, names } = keyInfo(value);
+  if (!key.length) return [];
+  const all = sources.flatMap(source => String(source.extract || "").split(/(?<=[.!?])\s+|\n+/)
+    .filter(sentence => sentence.trim().length > 20).map(sentence => ({ title: source.title, sentence: clean(sentence) })));
+  if (names) return all.filter(item => carries(item.sentence, value)).slice(0, limit);
+  const stems = [...new Set(key.map(stem))];
+  const bags = all.map(item => new Set(words(item.sentence).map(stem)));
+  const rarity = new Map(stems.map(word => [word, Math.log((bags.length + 1) / (bags.filter(bag => bag.has(word)).length + 1))]));
+  const need = Math.min(2, stems.length);
+  return all.map((item, index) => ({ item, index, hits: stems.filter(word => bags[index].has(word)) }))
+    .filter(row => row.hits.length >= need)
+    .map(row => ({ ...row, score: row.hits.reduce((sum, word) => sum + rarity.get(word)!, 0) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(row => row.item);
 }
-/** True when no sources are known (nothing to check against) or a source mentions what the directive names. */
+/** True when there is nothing to check against (no sources, or a directive without key words) or a source supports it. */
 export function supported(value: string, sources?: DirectiveSource[]): boolean {
-  return !sources || evidenceSentences(value, sources, 1).length > 0;
+  return !sources || !keyWords(value).length || evidenceSentences(value, sources, 1).length > 0;
 }
 function evidenceNote(value: string, sources?: DirectiveSource[]): string {
   if (!sources) return "";
