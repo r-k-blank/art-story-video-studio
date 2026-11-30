@@ -63,6 +63,27 @@ Verificările automate resping descrierile care încep cu „Discover” sau „
 
 Un îndemn de final, de exemplu „Follow for more art minds.”, apare numai dacă îl ceri în notițe.
 
+**Instrucțiuni verificate în notițe (directive).** Un rând din notițele editoriale care începe cu una dintre etichetele de mai jos nu mai este doar o sugestie: Studio îl verifică după fiecare răspuns AI. Ghilimelele înseamnă exact aceste cuvinte; fără ghilimele, rândul este o idee. Etichetele merg și în română (`Final:`, `Titlu:`, `Evită:`) și pot începe cu o liniuță. Restul notițelor rămâne ghidaj liber pentru ton și focus.
+
+```text
+Hook: "Taylor Swift put this painting on her album cover."
+Ending: "And here she is, still singing."
+Title: The dark story behind the painting on Taylor Swift's album cover
+Include: Elizabeth Siddal; the bathtub
+Avoid: masterpiece, secret
+```
+
+- **Hook:** unul dintre cele trei hook-uri este al tău și este selectat automat. Dacă sursele îl susțin doar în parte, modelul îi păstrează numele și schimbă doar ce cer sursele; de exemplu „put this painting on” devine „referenced this painting for”. În acest caz cardul hook-ului e marcat „your hook”, iar o notă spune dacă a fost folosit exact, adaptat sau deloc.
+- **Ending / Include:** finalul exact și faptele cerute (numele și cifrele lor trebuie rostite).
+- **Avoid:** cuvintele interzise sunt singura regulă obligatorie. Un hook sau un scenariu care le folosește este respins, ca orice altă greșeală.
+- **Title:** titlul de publicare este folosit așa cum l-ai scris; titlul generat devine o alternativă. Dacă titlul tău numește pe cineva pe care scenariul nu-l rostește, apare un avertisment.
+- **Ce se întâmplă dacă o directivă nu poate fi îndeplinită:** hook-ul, finalul și faptele cerute sunt cerute în prompt și, dacă lipsesc, încă o dată într-o singură cerere de corectare. Dacă modelul tot nu le poate scrie fără să inventeze, draftul valid este păstrat, iar lângă hook-uri și scenariu apare ce nu a fost îndeplinit. O dorință nu te costă niciodată tot draftul.
+- **Ce verifică Studio în surse:** fiecare directivă este căutată în extrasele surselor.
+  - Ce nu apare în nicio sursă este semnalat sub notițe („Not in your sources yet”) și nu este cerut modelului.
+  - Propozițiile din surse care susțin hook-ul sau faptele cerute sunt trimise modelului ca citate posibile, chiar dacă se află departe în articol, dincolo de bucata obișnuită de 3.200 de caractere.
+  - Nici o directivă nu trece peste regulile de dovezi. Pentru fapte complexe, adaugă-le ca afirmații („claims”) în panoul de dovezi.
+- Textul vorbit nu are voie să vorbească despre „surse” sau „dovezi” („not connected in the supplied sources”); o asemenea frază este trimisă înapoi la corectare.
+
 **Durata:** scenariul țintește 2,5 cuvinte pe secundă, ritmul median măsurat pe vocile reale din proiecte, ca vocea să umple durata cerută. Textul e scris pentru voce și subtitrări: propoziții scurte, fără paranteze, simboluri sau abrevieri. Termenii interni (hook, reward, payoff) nu au voie să ajungă în narațiune.
 
 În **Title, description & hashtags**, apasă **Suggest new publishing copy** pentru a rescrie doar această parte folosind scenariul din editor. Poți alege un titlu, modifica textul și verifica **Preview publishing copy**. Sugestiile rămân provizorii până apeși **Save publishing copy**. Salvarea separată păstrează scenariul, aprobarea, camera, efectele, subtitrările și exportul existent. Editările nesalvate ale scenariului nu sunt aprobate de acest buton. **Copy for publishing** copiază titlul, descrierea și hashtagurile într-un singur text.

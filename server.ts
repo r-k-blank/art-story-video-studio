@@ -27,7 +27,11 @@ import { cachedWorkflowAI } from "./workflow-ai-cache.js";
 import { pronunciationCurrent } from "./voice-pronunciation.js";
 import { registerExperimentApi, recordExperimentExport } from "./experiment-api.js";
 import { publishingInstructions, publishingSchema, publishingIssues, normalizePublishingCopy, normalizeHashtags } from "./publishing-copy.js";
-import { HOOK_CRAFT, SPOKEN_STYLE, narrationIssues, narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock } from "./content-prompts.js";
+import { HOOK_CRAFT, SPOKEN_STYLE, editorDirectivesBlock, editorHookUsable, narrationIssues, narrationPreferences, narrationWordTarget, NARRATION_WORDS_PER_SECOND, notesAllowCallToAction, recentEpisodesBlock } from "./content-prompts.js";
+import { applyTitleDirective, directivesReport, directivesSummary, hasDirectives, parseEditorialDirectives } from "./editorial-directives.js";
+/** The research extracts the editor's directives are checked against. */
+const projectDirectiveSources = (project: any) => (Array.isArray(project?.research?.sources) ? project.research.sources : [])
+  .filter((source: any) => typeof source?.summary === "string").map((source: any) => ({ title: String(source.title || ""), extract: source.summary }));
 import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents, emphasisTerms, phraseEmphasis, headlineLayout, KINETIC_POP, EMPHASIS_STYLE, HEADLINE_STYLE } from "./app/static/caption-layout.js";
 import { resolveHeadline, resolveShorts, shortsPresetPresentation } from "./shorts-preset.js";
 import { motionSfxReport, motionSfxTrack, planMotionSfx } from "./motion-sfx.js";
@@ -319,6 +323,9 @@ type UnifiedAIParameters = {
   validator?: (parsed: any) => boolean;
   schema?: any;
   validationIssues?: (parsed: any) => string[];
+  /** Wishes (the editor's directives) asked for in the one repair request; a result that passes the
+   * validator but still misses them is returned, never failed. */
+  preferenceIssues?: (parsed: any) => string[];
   outputTokens?: number;
   openaiOutputTokens?: number;
   openaiReasoningEffort?: "low" | "medium";
@@ -327,7 +334,7 @@ type UnifiedAIParameters = {
   repairLimit?: 0 | 1;
 };
 async function generateUnifiedAI(params: UnifiedAIParameters): Promise<UnifiedAIResult | null> {
-  const { customOpenAIKey, customGeminiKey, customGroqKey, validator, validationIssues, ...identity } = params;
+  const { customOpenAIKey, customGeminiKey, customGroqKey, validator, validationIssues, preferenceIssues, ...identity } = params;
   const result = await cachedWorkflowAI({ ...identity, configured_models: { openai: params.openaiTask === "writing" ? `${openaiWritingModel()}:${OPENAI_WRITING_EFFORT}` : OPENAI_MODEL, groq: GROQ_VISION_MODEL, gemini: GEMINI_MODEL } }, () => generateUnifiedAIRaw(params));
   if (result && params.validator) {
     let parsed: any; try { parsed = JSON.parse(result.text); } catch { throw inputError("The saved AI response is no longer valid. Start a fresh production run.", 409); }
@@ -349,6 +356,9 @@ async function generateUnifiedAIRaw(params: UnifiedAIParameters): Promise<Unifie
   const secrets = [params.customOpenAIKey, storedKeys.openai, process.env.OPENAI_API_KEY, params.customGeminiKey, params.customGroqKey, storedKeys.gemini, storedKeys.groq, process.env.GEMINI_API_KEY, process.env.GROQ_API_KEY];
   for (const provider of order) {
     let correction = "";
+    // A valid response that misses only preferences is kept while the repair request asks for them,
+    // so asking never costs the editor a draft that already passed every check.
+    let acceptable: { result: UnifiedAIResult; misses: number } | null = null;
     const maxAttempts = params.schema ? 1 + (params.repairLimit ?? 1) : 1;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let invalidOutput: UnifiedAIResult | null = null;
@@ -405,6 +415,19 @@ async function generateUnifiedAIRaw(params: UnifiedAIParameters): Promise<Unifie
       let parsed: any;
       try { parsed = JSON.parse(result.text); } catch { throw new Error("The provider returned incomplete or invalid JSON."); }
       if (params.validator && !params.validator(parsed)) throw new Error(`Invalid response fields: ${(params.validationIssues?.(parsed) || ["response does not match the requested structure"]).join("; ")}`);
+      const preferences = params.schema ? params.preferenceIssues?.(parsed) ?? [] : [];
+      if (preferences.length && attempt + 1 < maxAttempts) {
+        acceptable = { result, misses: preferences.length };
+        console.log(`AI response from ${result.provider}/${result.model} passed the checks but missed editor requirements: ${preferences.join("; ")}`);
+        correction = `\nYour previous response passed every check but missed the editor's requirements: ${preferences.join("; ")}. Regenerate the COMPLETE JSON object meeting them wherever the evidence supports them, without breaking any other rule. If the evidence cannot support one, leave it out rather than inventing.`;
+        jobStage(`Asking ${provider} once more for the editor's requirements`);
+        continue;
+      }
+      if (acceptable && preferences.length > acceptable.misses) {
+        console.log(`AI retry from ${result.provider}/${result.model} missed more editor requirements; keeping the earlier response`);
+        return acceptable.result;
+      }
+      if (preferences.length) console.log(`AI response from ${result.provider}/${result.model} still misses editor requirements; they are reported to the editor: ${preferences.join("; ")}`);
       console.log(`AI request completed with ${result.provider}/${result.model} in ${((Date.now() - requestStarted) / 1000).toFixed(1)}s`);
       return result;
     } catch (error: any) {
@@ -415,6 +438,10 @@ async function generateUnifiedAIRaw(params: UnifiedAIParameters): Promise<Unifie
         correction = `\nYour previous response was rejected: ${message}. Regenerate the COMPLETE JSON object following the supplied schema and timing rules. Do not omit any required fields. Use numeric seconds and the supplied region ids for camera shots.`;
         jobStage(`Retrying ${provider} with explicit JSON field requirements`);
         continue;
+      }
+      if (acceptable) {
+        console.warn(`AI retry from ${provider} failed the checks; keeping the earlier valid response, whose missed editor requirements are reported`);
+        return acceptable.result;
       }
       errors.push(`${provider}: ${message}`);
       break;
@@ -529,6 +556,14 @@ function publicProject(project: any): any {
   const hasSrt = Boolean(project.captions) && fs.existsSync(srtPath);
 
   const result = { ...project };
+  const directives = parseEditorialDirectives(project.manual_notes);
+  if (hasDirectives(directives)) {
+    const sources = project.research ? projectDirectiveSources(project) : undefined;
+    // The story flow opens with the selected hook; the classic package is asked to open with the editor's hook.
+    const report = directivesReport(directives, { brief: project.story?.brief, script: project.package?.script, requireHook: !project.package?.story,
+      hookIsUsable: editorHookUsable(directives), sources });
+    result.editorial_directives = directivesSummary(directives, sources, report);
+  } else result.editorial_directives = null;
   if (project.package) {
     result.package = { ...project.package };
     result.package.visual_effects = (project.package.visual_effects || []).map((effect: any) => ({
@@ -1215,7 +1250,7 @@ const narrativeServices = registerNarrativeApi(app, { loadProject, saveProject, 
   generate: (options, req) => generateUnifiedAI({ ...options,
     provider: normalizedProvider(req.body?.ai_provider || loadProject(req.params.project_id).ai_settings?.provider || "auto"),
     customGeminiKey: req.geminiApiKey, customGroqKey: req.groqApiKey, openaiReasoningEffort: "low", openaiTask: "writing" }),
-  finalizePackage: (project, raw) => ({ ...raw, metadata: normalizePublishingCopy(raw.metadata),
+  finalizePackage: (project, raw) => ({ ...raw, metadata: applyTitleDirective(normalizePublishingCopy(raw.metadata), parseEditorialDirectives(project.manual_notes)),
     visual_beats: enrichBeatsWithRegions(raw.visual_beats, project.analysis?.result?.regions || [], project.format) }),
   recentEpisodes,
 });
@@ -1977,9 +2012,10 @@ async function generatePackageProject(projectId: string, options: any = {}, secr
       visual_beats: { ...creativePackageSchema.properties.visual_beats, maxItems: beatLimit },
     } };
     const allowCallToAction = notesAllowCallToAction(project.manual_notes);
+    const directiveChecks = { directives: parseEditorialDirectives(project.manual_notes), requireHook: true, sources: projectDirectiveSources(project) };
     const packageIssues = (value: any) => [
       ...creativePackageIssues(value),
-      ...(typeof value?.script === "string" ? narrationIssues(value.script, { allowCallToAction }) : []),
+      ...(typeof value?.script === "string" ? narrationIssues(value.script, { allowCallToAction, ...directiveChecks }) : []),
       ...(Array.isArray(value?.visual_beats) && value.visual_beats.length > beatLimit ? [`visual_beats must contain at most ${beatLimit} shots`] : []),
     ];
     let rawPackage: any = null;
@@ -2013,7 +2049,7 @@ USER DATA:
 Artist: ${project.artist}
 Artwork Title: ${project.artwork_title || 'Not supplied'}
 Duration: ${requestedSeconds} seconds (Target: ~${targetWords} words)
-User Notes: ${project.manual_notes || 'None'}
+User Notes: ${project.manual_notes || 'None'}${editorDirectivesBlock(project.manual_notes, projectDirectiveSources(project))}
 
 IMAGE ANALYSIS DETAILS:
 ${JSON.stringify({
@@ -2043,6 +2079,7 @@ recommended_seconds (integer), duration_rationale (string), script (string), wor
         validator: (value) => packageIssues(value).length === 0,
         schema: packageSchema,
         validationIssues: packageIssues,
+        preferenceIssues: (value) => narrationPreferences(value?.script, directiveChecks),
         outputTokens: Math.min(12000, Math.max(4096, targetWords * 4 + 2000)),
         openaiOutputTokens: Math.min(32000, Math.max(6144, targetWords * 2 + cameraBudget(requestedSeconds, "detailed").targetCount * 110 + 1800)),
         openaiReasoningEffort: "low", openaiTask: "writing",
@@ -2069,7 +2106,7 @@ recommended_seconds (integer), duration_rationale (string), script (string), wor
     ];
 
     rawPackage.model = packageAI?.model || textModel;
-    rawPackage.metadata = normalizePublishingCopy(rawPackage.metadata);
+    rawPackage.metadata = applyTitleDirective(normalizePublishingCopy(rawPackage.metadata), parseEditorialDirectives(project.manual_notes));
     rawPackage.provider = packageAI?.provider;
     rawPackage.word_count = String(rawPackage.script).split(/\s+/).filter(Boolean).length;
     const allowedSources = new Set((project.research.sources || []).map((source: any) => source.url));
@@ -2127,7 +2164,7 @@ app.post("/api/projects/:project_id/metadata/suggestions", async (req, res, next
     });
     if (!result) throw inputError("No AI provider returned publishing copy. The saved copy is unchanged.", 503);
     cancelled();
-    res.json({ metadata: normalizePublishingCopy(JSON.parse(result.text)), provider: result.provider, model: result.model, revision: project.revision });
+    res.json({ metadata: applyTitleDirective(normalizePublishingCopy(JSON.parse(result.text)), parseEditorialDirectives(project.manual_notes)), provider: result.provider, model: result.model, revision: project.revision });
   } catch (err) { next(err); }
 });
 

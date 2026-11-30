@@ -751,6 +751,21 @@ if (workspaceDeleteBtn) {
   });
 }
 
+/** Shows which lines of the saved editorial notes Studio enforces. */
+function renderDirectives(directives) {
+  const node = $('#directives-status'); if (!node) return;
+  const parts = [];
+  if (directives?.hook) parts.push(`Hook ${directives.hook.exact ? '(exact)' : '(idea)'}: “${directives.hook.text}”`);
+  if (directives?.ending) parts.push(`Ending ${directives.ending.exact ? '(exact)' : '(idea)'}: “${directives.ending.text}”`);
+  if (directives?.title) parts.push(`Title: “${directives.title}”`);
+  if (directives?.include?.length) parts.push(`Include: ${directives.include.join(', ')}`);
+  if (directives?.avoid?.length) parts.push(`Avoid: ${directives.avoid.join(', ')}`);
+  const missing = directives?.unsupported || [];
+  const unmet = directives?.report?.script_unmet || [];
+  node.hidden = !parts.length;
+  node.textContent = parts.length ? `Studio checks · ${parts.join(' · ')}${missing.length ? ` — Not in your sources yet: ${missing.join(', ')}. Add a source that mentions it, or Studio will leave it out.` : ''}${unmet.length ? ` — Not in the current script: ${unmet.join(' · ')}.` : ''}` : '';
+}
+
 function setProject(project, preserveScroll = true) {
   const keptRenderControls = state.project?.id === project.id ? readControls(renderControlIds) : null;
   drafts.beforeReplace();
@@ -774,6 +789,7 @@ function setProject(project, preserveScroll = true) {
     updateDurationHint();
     if (form.elements.format) form.elements.format.value = project.format || 'vertical';
     if (form.elements.manual_notes) form.elements.manual_notes.value = project.manual_notes || '';
+    renderDirectives(project.editorial_directives);
     if (form.elements.image_rights_confirmed) form.elements.image_rights_confirmed.checked = Boolean(project.image_rights_confirmed);
     if ($('#shorts-preset-option')) $('#shorts-preset-option').hidden = true;
 

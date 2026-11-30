@@ -21,4 +21,7 @@ export type EvidencePack = {
   identity: { artist_label: string | null; artwork_title_label: string | null; verified: false; note: string };
   image_available: boolean; sources: EvidenceSource[]; regions: EvidenceRegion[]; claims: EvidenceClaim[]; observations: EvidenceClaim[];
   questions_to_verify: string[]; warnings: string[]; counts: { supported_facts: number; reviewed_observations: number; interpretations: number; needs_review: number };
+  /** What the editor's directives point at (their hook, Include: items): the source passages that mention
+   * them stay quotable past the extract budget. Not part of `version`, so editing the notes never stales a brief. */
+  focus?: string[];
 };

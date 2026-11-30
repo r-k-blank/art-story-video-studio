@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildEvidencePack, validateEvidenceClaims } from "../evidence-pack.js";
 import { briefIssues, briefPrompt, briefSchemaFor, narrativeIssues, narrativePrompt, narrativeSchemaFor, provisionalPublishing, publishingPrompt,
-  quotableSources, selectStoryHook, sourceQuoteIssues, usableClaims, verificationIssues, verificationPrompt } from "../story-director.js";
+  quotableSources, selectStoryHook, sourceQuoteIssues, usableClaims, verificationIssues, verificationPrompt, withEditorFocus } from "../story-director.js";
 import { alignNarrativeCamera, narrativePayoffSeconds, narrativeWordSpans, usesNarrativeCamera } from "../narrative-camera.js";
 import express from "express";
 import fs from "node:fs";
@@ -119,6 +119,20 @@ test("facts may come from exact quotes of the retrieved sources, never from para
   // Conflicting extracts of one source are never offered as support.
   const conflicting = withSource(); conflicting.p.research.sources.push({ title: "Gallery catalogue", url: "https://museum.example/they-did-not-expect-him", summary: "A different extract." });
   assert.deepEqual(quotableSources(buildEvidencePack(conflicting.p)), []);
+});
+test("a fact the editor's directives ask for stays quotable even when it sits past the extract budget", () => {
+  const fixture = setup();
+  const late = "In 2025, a singer referenced the painting for her album cover for The Life of a Showgirl.";
+  fixture.p.research.sources = [{ title: "Long article", url: "https://encyclopedia.example/article", summary: `${"The painting hangs in a public gallery. ".repeat(120)}${late} It was later exhibited abroad.` }];
+  fixture.p.manual_notes = 'Hook: "The Life of a Showgirl borrowed this painting."';
+  const plain = buildEvidencePack(fixture.p);
+  assert.ok(!quotableSources(plain)[0].extract.includes(late), "the clipped extract alone does not reach it");
+  const focused = withEditorFocus(plain, fixture.p.manual_notes);
+  assert.equal(focused.version, plain.version, "editing the notes never stales a brief");
+  const extract = quotableSources(focused)[0].extract;
+  assert.ok(extract.endsWith(`[…] ${late}`));
+  assert.deepEqual(sourceQuoteIssues([{ source_id: plain.sources[0].source_id, quote: late }], focused), [], "the editor's fact can be quoted word for word");
+  assert.equal(withEditorFocus(plain, "Tone: calm"), plain, "notes without a hook or Include: change nothing");
 });
 function narrative() {
   const fixture = setup(), parts = [fixture.brief.hooks[0].text,

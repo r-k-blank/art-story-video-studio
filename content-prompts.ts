@@ -2,6 +2,7 @@
  * and the local checks that send a weak response back for one correction.
  * Prompts say what good looks like; checks catch only clear, mechanical faults.
  */
+import { directiveNarrationIssues, directivesBlock, parseEditorialDirectives, type DirectiveSource, type EditorialDirectives } from "./editorial-directives.js";
 
 /** Median speaking rate of the real voice-overs made in this Studio: 2.52 words
  * per second over 32 projects (the native MyVoice take measured 2.72). Scripts
@@ -44,10 +45,27 @@ export const EVIDENCE_RULES = `EVIDENCE RULES
 - Never invent restoration, painting footage, biography, dialogue, thoughts, motives, hidden objects or events beyond the depicted moment.`;
 
 type Episode = { title?: string; opening?: string; format?: string };
-/** The editor's own instructions for this project. They shape focus and tone. */
-export function editorialNotesBlock(notes: unknown): string {
+/** The editor's own instructions for this project. They shape focus and tone; the
+ * directives among them (Hook:, Ending:, Avoid:, Include:) are listed first as checked requirements. */
+export function editorialNotesBlock(notes: unknown, options: { directives?: boolean; sources?: DirectiveSource[] } = {}): string {
   const text = typeof notes === "string" ? notes.trim().slice(0, 4000) : "";
-  return text ? `\nEDITORIAL NOTES FROM THE EDITOR (follow them for focus, tone and wording; when they list facts or a story order, cover those facts in that order wherever the evidence supports them, and drop a weaker detail of your own before dropping one of theirs; they never override the evidence rules):\n${text}\n` : "";
+  const directives = options.directives === false ? "" : editorDirectivesBlock(notes, options.sources);
+  return text ? `${directives}\nEDITORIAL NOTES FROM THE EDITOR (follow them for focus, tone and wording; when they list facts or a story order, cover those facts in that order wherever the evidence supports them, and drop a weaker detail of your own before dropping one of theirs; they never override the evidence rules):\n${text}\n` : "";
+}
+/** The editor's directives as mandatory requirements; an exact hook that fails the hook checks becomes a direction. */
+export function editorDirectivesBlock(notes: unknown, sources?: DirectiveSource[]): string {
+  const directives = parseEditorialDirectives(notes);
+  return directivesBlock(directives, editorHookUsable(directives), sources);
+}
+/** An exact editor hook is enforced word for word only when it passes the hook checks itself. */
+export function editorHookUsable(directives: EditorialDirectives): boolean {
+  return Boolean(directives.hook?.exact && hookTextIssues(directives.hook.text).length === 0);
+}
+/** The editor's wishes a narration misses (hook, exact ending, included facts): asked for in the one
+ * repair request and reported if still missed, never a reason to fail the draft. Avoided words stay in narrationIssues. */
+export function narrationPreferences(script: unknown, options: { directives?: EditorialDirectives; requireHook?: boolean; sources?: DirectiveSource[] } = {}): string[] {
+  if (!options.directives || typeof script !== "string") return [];
+  return directiveNarrationIssues(script, options.directives, { requireHook: options.requireHook, hookIsUsable: editorHookUsable(options.directives), sources: options.sources }).preferred.map(miss => miss.issue);
 }
 /** Recent openings and titles of other projects, so the channel does not repeat one formula. */
 export function recentEpisodesBlock(episodes: unknown): string {
@@ -65,6 +83,9 @@ const GENERIC_OPENING = /^\W*(did you know|have you ever|ever wondered|in this v
 const CLICKBAIT = /\b(you won'?t believe|mind[- ]?blowing|jaw[- ]?dropping|shocking|insane)\b/i;
 const CALL_TO_ACTION = /\b(follow (us|me|for more)|subscribe|like and (share|subscribe)|smash (that|the)|hit the bell|comment below|let (me|us) know in the comments)\b/i;
 const PRODUCTION_WORDS = /\bthe (hook|reward|payoff|central question)\b|\b(beat|region)[\s_-]?\d+\b|\bregion[-_][a-z0-9_-]+\b/i;
+// Spoken text tells the story; it never talks about the research behind it.
+const SOURCE_TALK = /\b(supplied|provided|available|given|my|our) (sources?|evidence|extracts?)\b|\b(the|these) (sources?|evidence|extracts?) (do|does|did|don't|doesn't|didn't|say|says|show|shows|mention|mentions|support|supports)\b|\bnot (connected|mentioned|supported|documented) (in|by) (the )?(sources?|evidence)\b/i;
+const SOURCE_TALK_ISSUE = "Spoken text must never talk about the sources or the evidence; tell the story itself, and leave out what the evidence does not support.";
 const HEDGES = /\b(seems?|seemingly|perhaps|maybe|possibly|appears? to|as if)\b/gi;
 /** Text that a voice cannot read cleanly, or that captions would show as symbols. */
 function speechIssues(text: string): string[] {
@@ -110,8 +131,10 @@ export function endingIssues(script: string, ending?: string): string[] {
 }
 
 /** Mechanical faults in spoken narration. Each message is phrased for the model's correction. */
-export function narrationIssues(script: string, options: { allowCallToAction?: boolean; ending?: string } = {}): string[] {
+export function narrationIssues(script: string, options: { allowCallToAction?: boolean; ending?: string; directives?: EditorialDirectives; requireHook?: boolean; sources?: DirectiveSource[] } = {}): string[] {
   const issues: string[] = [...endingIssues(script, options.ending)];
+  if (SOURCE_TALK.test(script)) issues.push(SOURCE_TALK_ISSUE);
+  if (options.directives) issues.push(...directiveNarrationIssues(script, options.directives, { requireHook: options.requireHook, hookIsUsable: editorHookUsable(options.directives), sources: options.sources }).required.map(miss => miss.issue));
   if (GENERIC_OPENING.test(script)) issues.push("Open with the concrete hook, not a generic phrase such as \"Did you know\", \"Have you ever\", \"In this video\" or \"Let's\".");
   if (CLICKBAIT.test(script)) issues.push("Remove clickbait wording such as \"you won't believe\" or \"shocking\".");
   if (!options.allowCallToAction && CALL_TO_ACTION.test(script)) issues.push("Remove the call to action (follow, subscribe, like, comment); the editorial notes do not ask for one.");
@@ -131,6 +154,7 @@ export function hookTextIssues(text: string): string[] {
   if (first > 16) issues.push("Each hook's first sentence must work on its own in about three seconds (at most 16 words).");
   if (GENERIC_OPENING.test(text)) issues.push("A hook cannot open with a generic phrase such as \"Did you know\", \"Have you ever\" or \"In this video\".");
   if (CLICKBAIT.test(text)) issues.push("Remove clickbait wording from the hooks.");
+  if (SOURCE_TALK.test(text)) issues.push(SOURCE_TALK_ISSUE);
   if (PRODUCTION_WORDS.test(text)) issues.push("Spoken hook text must not contain production words or labels such as region IDs; keep the region in opening_region_id.");
   for (const issue of speechIssues(text)) issues.push(`In the hooks, ${issue}.`);
   return issues;

@@ -146,7 +146,14 @@
               </div>
               <label>Video format<select name="format"><option value="vertical">Vertical 9:16 (Shorts/Reels)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option></select></label>
               <label class="wide checkbox" id="shorts-preset-option"><input name="shorts_preset" type="checkbox" checked /> <span>Shorts / Reels preset for vertical videos: on-screen headline over the hook, kinetic captions, whole-painting reveal at the payoff, return-to-opening loop and subtle camera sound effects. Each choice can be changed later.</span></label>
-              <label class="wide">Editorial instructions <span class="optional">tone, audience, facts to emphasize</span><textarea name="manual_notes" rows="3" placeholder="Tone, audience, facts to emphasize, phrases to avoid, preferred storytelling approach…"></textarea></label>
+              <label class="wide">Editorial instructions <span class="optional">tone, audience, facts to emphasize</span><textarea name="manual_notes" rows="4" placeholder='Tone, audience, facts to emphasize… Lines Studio enforces:
+Hook: "Exact first words."   (or Hook: an idea, without quotes)
+Ending: "Exact last line."
+Title: Publishing title
+Avoid: masterpiece, secret
+Include: Taylor Swift album cover'></textarea></label>
+              <p class="wide hint" id="directives-help">Write <code>Hook:</code>, <code>Ending:</code>, <code>Title:</code>, <code>Avoid:</code> or <code>Include:</code> at the start of a line and Studio checks it instead of treating it as a suggestion. Quotes mean the exact words. Everything else stays free guidance.</p>
+              <p class="wide hint" id="directives-status" hidden></p>
               <label class="wide checkbox"><input name="image_rights_confirmed" type="checkbox" required /> <span>I confirm I have the necessary rights or a suitable license to use this image in my video.</span></label>
               <button class="primary wide" type="submit">Create project</button>
             </form>

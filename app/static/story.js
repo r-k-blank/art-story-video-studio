@@ -32,12 +32,23 @@
       const brief = project.story.brief;
       host.append(el('p', brief.central_question));
       if (brief.insight) { const insight = el('p', `By the end: ${brief.insight}`); insight.className = 'hint'; host.append(insight); }
+      // What became of the editor's own hook (Hook: in the notes); the evidence rules decide, never the wish.
+      const editorHook = project.editorial_directives?.report?.hook;
+      const hookNumber = id => { const index = (brief.hooks || []).findIndex(hook => hook.id === id); return index >= 0 ? `hook ${index + 1}` : 'a hook'; };
+      const editorHookText = editorHook && ({
+        used: `Your hook is ${hookNumber(editorHook.hook_id)}, word for word.`,
+        adjusted: `Your hook is ${hookNumber(editorHook.hook_id)}, adjusted to what the sources say; its rationale explains the change.`,
+        built_on: `${hookNumber(editorHook.hook_id)[0].toUpperCase()}${hookNumber(editorHook.hook_id).slice(1)} is built on your hook idea.`,
+        not_used: `Your hook “${editorHook.text}” was asked for, but the model did not write it within the evidence. Choose one of these, add a source or claim that supports yours, or edit the script's first line yourself.`,
+        unsupported: `Your hook “${editorHook.text}” names something no source mentions, so it was left out. Add a source that supports it and prepare the hooks again.`,
+      })[editorHook.status];
+      if (editorHookText) { const note = el('p', editorHookText); note.className = 'hint editor-hook-status'; note.dataset.status = editorHook.status; host.append(note); }
       const families = { historical_context: 'History', detail_reveal: 'Detail', relationship: 'Relationship', contrast: 'Contrast', viewer_challenge: 'Viewer challenge' };
       const scoreLabels = [['specificity', 'Specific'], ['curiosity', 'Curiosity'], ['evidence', 'Evidence'], ['payoff', 'Payoff']];
       for (const hook of brief.hooks || []) {
         const card = el('article'); card.className = 'result-card';
         const opening = (project.analysis?.result?.regions || []).find(region => region.id === hook.opening_region_id)?.label || hook.opening_region_id;
-        const label = [families[hook.family], hook.id === brief.recommended_id ? 'recommended' : ''].filter(Boolean).join(' · ');
+        const label = [families[hook.family], hook.id === brief.recommended_id ? 'recommended' : '', hook.id === editorHook?.hook_id ? 'your hook' : ''].filter(Boolean).join(' · ');
         if (label) { const badge = el('p', label); badge.className = 'hint'; card.append(badge); }
         card.append(el('strong', hook.text), el('p', `First frame: ${opening} · ${hook.promise}`), el('p', `Payoff: ${hook.payoff}`), el('p', hook.rationale));
         if (hook.scores) { const scores = el('p', scoreLabels.filter(([key]) => Number.isInteger(hook.scores[key])).map(([key, title]) => `${title} ${hook.scores[key]}/5`).join(' · ')); scores.className = 'hint'; card.append(scores); }
@@ -56,5 +67,7 @@
       }
     }
     for (const issue of project.package?.story?.verification?.issues || []) host.append(el('p', `Review: ${issue.reason}`));
+    const unmet = project.editorial_directives?.report?.script_unmet || [];
+    if (project.package?.script && unmet.length) { const note = el('p', `Not in the script yet (asked for, but the evidence or the other rules did not allow it): ${unmet.join(' · ')}. Edit the script or add a supporting source.`); note.className = 'hint directives-unmet'; host.append(note); }
   } };
 })();

@@ -1193,6 +1193,51 @@ class StudioTests(unittest.TestCase):
             MockOllama.chat = None
             MockOllama.chat_queue = []
 
+    def test_editor_directives_are_asked_for_once_and_never_fail_the_draft(self):
+        _, folder, route = self.project()
+        project = json.loads((folder / 'project.json').read_text())
+        project['manual_notes'] = 'Ending: "The orange rectangle stays."\nAvoid: masterpiece'
+        (folder / 'project.json').write_text(json.dumps(project), encoding='utf8')
+        beat = {'start_seconds': 0, 'end_seconds': 5, 'focus_label': 'Orange rectangle', 'x': .5, 'y': .5,
+                'zoom': 1.2, 'edit_instruction': 'slow_push'}
+        misses = {'script': 'This compact narration describes the synthetic orange rectangle.', 'visual_beats': [beat]}
+        meets = {**misses, 'script': 'This compact narration describes the synthetic shape. The orange rectangle stays.'}
+        avoided = {**misses, 'script': 'This masterpiece describes the synthetic orange rectangle.'}
+        ending = 'Ending: "The orange rectangle stays."'
+        try:
+            MockOllama.models = [{'name': os.environ.get('OLLAMA_VISION_MODEL', 'qwen3-vl:4b')}]
+            # Missed twice: the valid draft is kept and the missed ending is reported to the editor.
+            MockOllama.requests, MockOllama.chat_queue = [], [misses, misses]
+            status, result = self.call(route + '/package', {'ai_provider': 'local'}, 'POST')
+            self.assertEqual(status, 200, result)
+            self.assertEqual(len(MockOllama.requests), 2, 'A missed directive is asked for exactly once more')
+            self.assertIn("missed the editor's requirements", MockOllama.requests[1]['messages'][0]['content'])
+            self.assertEqual(result['package']['script'], misses['script'])
+            self.assertEqual(result['editorial_directives']['report']['script_unmet'], [ending])
+            # Met on the repair request.
+            MockOllama.requests, MockOllama.chat_queue = [], [misses, meets]
+            status, result = self.call(route + '/package', {'ai_provider': 'local'}, 'POST')
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result['package']['script'], meets['script'])
+            self.assertEqual(result['editorial_directives']['report']['script_unmet'], [])
+            # A repair that breaks a required check keeps the earlier valid draft.
+            MockOllama.requests, MockOllama.chat_queue = [], [misses, avoided]
+            status, result = self.call(route + '/package', {'ai_provider': 'local'}, 'POST')
+            self.assertEqual(status, 200, result)
+            self.assertEqual(result['package']['script'], misses['script'])
+            self.assertEqual(len(MockOllama.requests), 2)
+            # Avoided words stay required: two drafts using them fail and preserve the saved package.
+            before = json.loads((folder / 'project.json').read_text())['package']
+            MockOllama.requests, MockOllama.chat_queue = [], [avoided, avoided]
+            status, result = self.call(route + '/package', {'ai_provider': 'local'}, 'POST')
+            self.assertEqual(status, 503, result)
+            self.assertIn('avoid "masterpiece"', result['detail'])
+            self.assertEqual(json.loads((folder / 'project.json').read_text())['package'], before)
+        finally:
+            MockOllama.models = []
+            MockOllama.chat = None
+            MockOllama.chat_queue = []
+
     def test_openai_generation_retry_billing_and_draft_preservation(self):
         _, folder, route = self.project()
         secret = 'sk-proj-fake-integration-only'
