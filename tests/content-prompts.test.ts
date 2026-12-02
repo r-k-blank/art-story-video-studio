@@ -76,4 +76,10 @@ test("a name in the turn must say who the person is to the story", () => {
   const medusa = "On the barrel, an African crew member waves his cloth. Days later the Argus finally saw them, and Black survivors stood among the living.";
   assert.deepEqual(unintroducedNames(medusa, medusa, { artist: "Théodore Géricault", title: "The Raft of the Medusa" }), []);
   assert.deepEqual(unintroducedNames("Then Jean Charles waves his cloth.", "Then Jean Charles waves his cloth.", known), ["Jean Charles"], "a person still needs an introduction");
+  // Found with The Fairy Feller's Master-Stroke (2 December 2026): a possessive is the same name.
+  const dadd = { artist: "Richard Dadd", title: "The Fairy Feller's Master-Stroke" };
+  const turn = "But at the top right stands Dadd’s murdered father, a chemist.";
+  assert.deepEqual(unintroducedNames(turn, turn, dadd), [], "the artist's possessive needs no introduction");
+  assert.deepEqual(unintroducedNames("Anna Landolt, the woman he loved, sat for it. Later Landolt's letters stopped.", "Later Landolt's letters stopped.", known), [], "a possessive of a name introduced earlier");
+  assert.deepEqual(unintroducedNames("Then Anna Landolt's husband left.", "Then Anna Landolt's husband left.", known), ["Anna Landolt's"], "a new person's possessive still needs an introduction");
 });

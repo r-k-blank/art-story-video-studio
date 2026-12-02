@@ -182,7 +182,9 @@ const NOT_NAMES = new Set(["I", "God", "Christ", "Bible", "Monday", "Tuesday", "
  * script, with no "who they are" next to it ("Anna Landolt, the woman Fuseli
  * wanted to marry"; "the painter Rossetti"). Returns the names, in order. */
 export function unintroducedNames(script: string, passage: string, known: { artist?: string; title?: string } = {}): string[] {
-  const knownWords = new Set(`${known.artist || ""} ${known.title || ""}`.split(/[^\p{L}'’-]+/u).filter(Boolean).map(word => word.toLowerCase()));
+  // A possessive is the same name: "Dadd's father" names the artist Dadd, and "Siddal's" someone already introduced.
+  const bare = (word: string) => word.replace(/['’]s$/iu, "");
+  const knownWords = new Set(`${known.artist || ""} ${known.title || ""}`.split(/[^\p{L}'’-]+/u).filter(Boolean).map(word => bare(word).toLowerCase()));
   const start = Math.max(0, script.indexOf(passage)), before = script.slice(0, start);
   const found: string[] = [];
   const pattern = /\p{Lu}[\p{Ll}'’-]+(?:\s+(?:de|van|von|da|di|del|la|le)?\s*\p{Lu}[\p{Ll}'’-]+){0,2}/gu;
@@ -197,15 +199,15 @@ export function unintroducedNames(script: string, passage: string, known: { arti
     const preceding = passage.slice(0, index), following = passage.slice(index + name.length);
     // A single capitalised word at the start of a sentence is ordinary capitalisation.
     if (sentenceStart && words.length < 2) continue;
-    const meaningful = words.filter(word => !NOT_NAMES.has(word) && !knownWords.has(word.toLowerCase()) && !/^(de|van|von|da|di|del|la|le)$/i.test(word));
+    const meaningful = words.filter(word => !NOT_NAMES.has(bare(word)) && !knownWords.has(bare(word).toLowerCase()) && !/^(de|van|von|da|di|del|la|le)$/i.test(word));
     if (!meaningful.length || (sentenceStart && meaningful.length < 2)) continue;
     // One word after a preposition of place is a place ("in London"), not a person.
     if (meaningful.length === 1 && PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase())) continue;
     // One word after an article is a thing or an adjective ("the Argus", "the approaching Argus", "an African crew member"), not a person.
     if (meaningful.length === 1 && /(?:^|\s)(?:a|an|the)\s+(?:\p{Ll}[\p{L}-]*\s+)?$/iu.test(preceding)) continue;
     // Introduced earlier in the script: any of its words already spoken as a word.
-    const earlierWords = new Set(before.split(/[^\p{L}'’-]+/u).filter(Boolean));
-    if (meaningful.some(word => earlierWords.has(word))) continue;
+    const earlierWords = new Set(before.split(/[^\p{L}'’-]+/u).filter(Boolean).map(bare));
+    if (meaningful.some(word => earlierWords.has(bare(word)))) continue;
     const introducedAfter = /^\s*[,—–-]\s*(?:the|a|an|his|her|their|its|who|whom|whose|once|then|later|now|aged|a\s+young)\b/i.test(following);
     const introducedBefore = preceding.split(/\s+/).slice(-4).some(word => ROLE_WORDS.has(word.toLowerCase().replace(/[^a-zà-ÿ]/g, "")));
     if (!introducedAfter && !introducedBefore) found.push(name);
