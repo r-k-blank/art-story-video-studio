@@ -109,7 +109,7 @@ const containsPhrase = (text: string, phrase: string) => {
 
 export type DirectiveSource = { title: string; extract: string };
 /** Source sentences that support a directive. With names: every name, in source order. Without names
- * (an idea such as "he filled his studio with body parts"): at least two of its words, ranked so that
+ * (an idea such as "he filled his studio with body parts"): any of its words, ranked so that
  * rare words count more than words the whole article repeats ("raft", "painted"). */
 export function evidenceSentences(value: string, sources: DirectiveSource[] = [], limit = 2): { title: string; sentence: string }[] {
   const { key, names } = keyInfo(value);
@@ -120,9 +120,10 @@ export function evidenceSentences(value: string, sources: DirectiveSource[] = []
   const stems = [...new Set(key.map(stem))];
   const bags = all.map(item => new Set(words(item.sentence).map(stem)));
   const rarity = new Map(stems.map(word => [word, Math.log((bags.length + 1) / (bags.filter(bag => bag.has(word)).length + 1))]));
-  const need = Math.min(2, stems.length);
+  // One word is enough to count as support: calling a nameless idea unsupported tells the model not to use it,
+  // which costs the editor far more than asking for it once. The ranking still puts the best sentence first.
   return all.map((item, index) => ({ item, index, hits: stems.filter(word => bags[index].has(word)) }))
-    .filter(row => row.hits.length >= need)
+    .filter(row => row.hits.length >= 1)
     .map(row => ({ ...row, score: row.hits.reduce((sum, word) => sum + rarity.get(word)!, 0) }))
     .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(row => row.item);
 }

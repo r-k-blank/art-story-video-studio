@@ -141,6 +141,14 @@ test("the artist's biography is never taken for the artwork, even when the title
   assert.ok((score("The Raft of the Medusa") ?? 0) > (score("Le Radeau de la Méduse (film)") ?? 0));
 });
 
+test("a short article whose story sits under an unusual heading keeps it", () => {
+  // Beata Beatrix on Wikipedia (2 December 2026), shortened: its story is under "Painting".
+  const article = "Beata Beatrix is a painting by Dante Gabriel Rossetti.\n\n\n== Painting ==\nRossetti modelled Beatrice after his deceased wife, Elizabeth Siddal. The white poppy represents laudanum, the means of her death.\n\n\n== References ==\nReference list.";
+  const extract = storyExtract(article);
+  assert.match(extract, /white poppy represents laudanum/);
+  assert.doesNotMatch(extract, /Reference list/);
+});
+
 test("the story extract keeps whole sentences within its limit", () => {
   const extract = storyExtract(MAJOR_FULL, 300);
   assert.ok(extract.length <= 300);

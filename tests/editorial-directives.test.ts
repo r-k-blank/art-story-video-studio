@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyTitleDirective, carries, directiveBriefIssues, directiveNarrationIssues, directivesReport, editorHookStatus, evidenceSentences, keyWords, parseEditorialDirectives, preferredHookId, titleNamesMissing, unsupportedDirectives } from "../editorial-directives.js";
+import { applyTitleDirective, carries, directiveBriefIssues, directiveNarrationIssues, directivesReport, editorHookStatus, evidenceSentences, keyWords, parseEditorialDirectives, preferredHookId, supported, titleNamesMissing, unsupportedDirectives } from "../editorial-directives.js";
 import { editorDirectivesBlock, editorHookUsable, editorialNotesBlock, hookTextIssues, narrationIssues, narrationPreferences } from "../content-prompts.js";
 
 const preferred = (check: { preferred: { issue: string }[] }) => check.preferred.map(miss => miss.issue);
@@ -120,6 +120,11 @@ test("a hook idea without names finds the source sentence that supports it, rare
   assert.match(evidenceSentences(idea.hook!.text, article, 1)[0].sentence, /severed limbs back to his studio/, "rare words outweigh the words every sentence repeats");
   assert.ok(carries("To paint this raft, Géricault brought severed limbs back to his studio.", idea.hook!.text), "a hook keeping half of the idea's words counts");
   assert.ok(!carries("Look at the raft.", idea.hook!.text));
+  // Beata Beatrix (2 December 2026): "buried" and "poems" sit in different source sentences, and the source says "burial";
+  // one key word is enough to count as support, so the editor's hook is asked for instead of being refused.
+  const grave = parseEditorialDirectives('Hook: "He buried his poems with her. Seven years later, he had her dug up."');
+  const siddal = [{ title: "Elizabeth Siddal", extract: "Siddal was buried with her father-in-law in Highgate Cemetery. In August 1869, Rossetti authorized Charles Howell to disinter her coffin to retrieve a handwritten book of Rossetti's poems, which he had laid beside her head before burial." }];
+  assert.ok(supported(grave.hook!.text, siddal));
   // A capitalised first word followed by another name is still a name.
   assert.deepEqual(keyWords("Taylor Swift put this painting on her album cover."), ["taylor", "swift"]);
   assert.deepEqual(keyWords("A portrait of Jean-Louis Géricault"), ["jean", "louis", "gericault"]);

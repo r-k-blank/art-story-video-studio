@@ -95,7 +95,7 @@ Three processes, all local:
 - Matching (`keyInfo`, `carries`, `evidenceSentences`):
   - A capital at the start of a sentence is a name only when another capitalised word follows.
   - Words are compared through `stem`.
-  - A nameless idea needs two words and is ranked by rarity, so "body … studio" outranks "paint … raft".
+  - A nameless idea counts as supported from one key word (calling it unsupported would tell the model not to use it); sentences are ranked by rarity, so "body … studio" outranks "paint … raft".
 - `sourceQuoteIssues` tolerates diacritics and names the rejected quote in its message.
 - `publicProject.editorial_directives.report` (`directivesReport`) is recomputed from the saved brief and script, so hand edits update it. It holds the hook status (`used`, `adjusted`, `built_on`, `not_used`, `unsupported`) and `script_unmet`, which includes a sentence-case title naming someone the script never says.
 - `Title:` replaces the publishing title (`applyTitleDirective`).

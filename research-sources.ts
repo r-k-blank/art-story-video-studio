@@ -101,7 +101,10 @@ export function storyExtract(fullText: string, max = 6000): string {
   const restOfIntro = intro.slice(identification.length).trim();
   const story = sections.filter(section => STORY_HEADING.test(section.heading)).map(section => section.body);
   const context = sections.filter(section => !STORY_HEADING.test(section.heading) && CONTEXT_HEADING.test(section.heading)).map(section => section.body);
-  return clipToSentence([identification, ...story, restOfIntro, ...context].filter(Boolean).join("\n\n"), max);
+  // Sections with other headings ("Painting" in a short article) follow while the budget lasts, so an article
+  // whose story sits under an unusual heading is not reduced to its first sentence.
+  const other = sections.filter(section => !STORY_HEADING.test(section.heading) && !CONTEXT_HEADING.test(section.heading)).map(section => section.body);
+  return clipToSentence([identification, ...story, restOfIntro, ...context, ...other].filter(Boolean).join("\n\n"), max);
 }
 
 export type WikiQuery = (params: Record<string, string>) => Promise<any>;
