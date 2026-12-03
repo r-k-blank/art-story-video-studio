@@ -64,6 +64,22 @@ class SpokenSubjectTests(unittest.TestCase):
         self.assertIsNone(_named_region("children at the table", REGIONS, "child-table"), "the current region is never a new target")
         self.assertIsNone(_named_region("", REGIONS, "pair"))
 
+    def test_one_word_names_a_region_only_as_written_in_its_label(self):
+        # Found with The Fairy Feller's Master-Stroke (3 December 2026); mirrored in tests/region-matching.test.ts.
+        fairies = [
+            {"id": "region-overview", "label": "Full composition", "confidence": 1, "quality_score": 1},
+            {"id": "horn", "label": "Upper-left horn and gathered figures", "keywords": ["brass-colored horn", "small figures", "upper left"],
+             "kind": "object", "confidence": .7, "quality_score": .8},
+            {"id": "seeds", "label": "Oversized seed heads at upper left", "keywords": ["round seed heads", "stalks", "blue background"],
+             "kind": "environment", "confidence": .7, "quality_score": .8},
+            {"id": "nut", "label": "Nut beside the axe", "keywords": ["round nut", "axe target"], "kind": "object", "confidence": .7, "quality_score": .8},
+            {"id": "nuts", "label": "Scattered nuts at the woodcutter's feet", "keywords": ["nuts", "ground"], "kind": "object",
+             "confidence": .7, "quality_score": .8},
+        ]
+        self.assertIsNone(_named_region("Its head steward asked him for a fairy painting.", fairies, "horn"), "head steward is not the seed heads")
+        self.assertEqual(_named_region("the seed heads hang over them", fairies, "horn")["id"], "seeds", "two subject words still name it")
+        self.assertEqual(_named_region("he will split the nut", fairies, "horn")["id"], "nut", "the singular names the single nut")
+
     def test_named_subject_off_screen_becomes_a_journey_to_it(self):
         words, _ = words_for(SCRIPT)
         shots = [

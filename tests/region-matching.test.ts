@@ -61,6 +61,17 @@ test("the words name a region only through two subject words or a unique label w
   assert.equal(namedRegion("these small turns gather the family", scene, "region-overview"), null, "the verb turns is not the subject woman turning");
   assert.equal(namedRegion("the man is home", scene, "region-overview"), null, "a word shared by several regions names none");
   assert.equal(namedRegion("children at the table", scene, "child-table"), null, "the current region is never a new target");
+  // Found with The Fairy Feller's Master-Stroke (3 December 2026): one word names a region only as written in its label.
+  const fairies = [
+    { id: "region-overview", label: "Full composition", confidence: 1, quality_score: 1, x: 0, y: 0, width: 1, height: 1 },
+    { id: "horn", label: "Upper-left horn and gathered figures", keywords: ["brass-colored horn", "small figures", "upper left"], kind: "object", confidence: .7, quality_score: .8 },
+    { id: "seeds", label: "Oversized seed heads at upper left", keywords: ["round seed heads", "stalks", "blue background"], kind: "environment", confidence: .7, quality_score: .8 },
+    { id: "nut", label: "Nut beside the axe", keywords: ["round nut", "axe target"], kind: "object", confidence: .7, quality_score: .8 },
+    { id: "nuts", label: "Scattered nuts at the woodcutter's feet", keywords: ["nuts", "ground"], kind: "object", confidence: .7, quality_score: .8 },
+  ];
+  assert.equal(namedRegion("Its head steward asked him for a fairy painting.", fairies, "horn"), null, "head steward is not the seed heads");
+  assert.equal(namedRegion("the seed heads hang over them", fairies, "horn")?.id, "seeds", "two subject words still name it");
+  assert.equal(namedRegion("he will split the nut", fairies, "horn")?.id, "nut", "the singular names the single nut");
   assert.equal(boxShareInside(scene[3], scene[2]), 0);
   assert.equal(boxShareInside({ anchor_x: .5, anchor_y: .4 }, scene[2]), 1);
   assert.equal(boxShareInside(scene[3], { anchor_x: .5 }), 0, "an origin without a box cannot vouch for visibility");

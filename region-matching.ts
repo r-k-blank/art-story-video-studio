@@ -28,16 +28,18 @@ const DESCRIPTIVE_WORDS = [
   "which", "has", "have", "had", "does", "did", "can", "will", "would", "about", "after", "before", "under",
   "through", "around", "across", "between", "against", "along", "off", "out", "down",
 ];
+// Generic narration words only: subject words such as "drawing" or "ritual"
+// must stay matchable, because another painting may be about exactly that.
+const STOP_WORDS = new Set([
+  "the", "and", "with", "from", "this", "that", "into", "full", "visual", "detail", "focus",
+  "composition", "her", "his", "its", "over", "element", "elements", "active", "scene", "hint", "hints", "hinting",
+  "witness", "witnesses", "show", "shows", "showing", "establish", "establishes", ...DESCRIPTIVE_WORDS,
+]);
+
 /** Normalised content words. `stem: false` keeps verb endings, so that
  * "turns" does not count as the subject "woman turning". */
 export function meaningfulTokens(value: any, options: { stem?: boolean } = {}): Set<string> {
-  // Generic narration words only: subject words such as "drawing" or "ritual"
-  // must stay matchable, because another painting may be about exactly that.
-  const stop = new Set([
-    "the", "and", "with", "from", "this", "that", "into", "full", "visual", "detail", "focus",
-    "composition", "her", "his", "its", "over", "element", "elements", "active", "scene", "hint", "hints", "hinting",
-    "witness", "witnesses", "show", "shows", "showing", "establish", "establishes", ...DESCRIPTIVE_WORDS,
-  ]);
+  const stop = STOP_WORDS;
   const aliases: Record<string, string> = {
     sorceress: "person", witch: "person", figure: "person", woman: "person", man: "person", people: "person",
     gaze: "eye", eye: "eye", crow: "bird", raven: "bird", bird: "bird", ember: "fire",
@@ -53,29 +55,44 @@ export function meaningfulTokens(value: any, options: { stem?: boolean } = {}): 
   }).filter((word) => !stop.has(word)));
 }
 
+/** Words exactly as written, only lower-cased and without a possessive: no
+ * singular, stem or alias, so "heads" is not "head" and "woman" is not "man".
+ * Mirrors _exact_words in Python. */
+function exactWords(value: any): Set<string> {
+  const words = String(value || "").toLowerCase().match(/[a-z0-9']{3,}/g) || [];
+  return new Set(words.map((word) => word.replace(/'s$/, "")).filter((word) => !STOP_WORDS.has(word)));
+}
+
 /** The curated words that identify a region: its label and keywords, never its
  * free-text reason, which may mention neighbouring subjects. */
-function subjectTokens(region: any, options: { stem?: boolean } = {}): Set<string> {
-  return meaningfulTokens(`${region?.label || ""} ${(Array.isArray(region?.keywords) ? region.keywords : []).join(" ")}`, options);
+function subjectTokens(region: any): Set<string> {
+  return meaningfulTokens(`${region?.label || ""} ${(Array.isArray(region?.keywords) ? region.keywords : []).join(" ")}`);
 }
 
 /** The region the spoken words clearly name, or null. Clear means at least two
- * of the region's subject words, or one exact word of its label that no other
- * region uses, and a score margin over the current region. A single shared or
- * descriptive word never moves the camera. Mirrors _named_region in Python.
+ * of the region's subject words, or one word of its label, spoken exactly as
+ * written, that no other region uses, and a score margin over the current
+ * region. A single shared or descriptive word never moves the camera, and a
+ * single word in another form never does either: "Its head steward" does not
+ * name "Oversized seed heads", nor "a nut" the "Scattered nuts".
+ * Mirrors _named_region in Python.
  */
 export function namedRegion(text: string, regions: any[], currentId: string | undefined): any | null {
-  const spoken = meaningfulTokens(text), spokenExact = meaningfulTokens(text, { stem: false });
+  const spoken = meaningfulTokens(text), spokenExact = exactWords(text);
   if (!spoken.size || !Array.isArray(regions)) return null;
   const exactCounts = new Map<string, number>();
-  for (const region of regions) for (const token of subjectTokens(region, { stem: false })) exactCounts.set(token, (exactCounts.get(token) || 0) + 1);
+  for (const region of regions) {
+    for (const token of exactWords(`${region?.label || ""} ${(Array.isArray(region?.keywords) ? region.keywords : []).join(" ")}`)) {
+      exactCounts.set(token, (exactCounts.get(token) || 0) + 1);
+    }
+  }
   const current = regions.find((region) => region?.id === currentId);
   const currentScore = current ? regionMatchScore(text, current) : 0;
   let best: any = null, bestScore = -Infinity;
   for (const region of regions) {
     if (!region || region.id === currentId || region.id === "region-overview") continue;
     const overlap = [...subjectTokens(region)].filter((token) => spoken.has(token));
-    const unique = [...meaningfulTokens(region.label, { stem: false })].some((token) => spokenExact.has(token) && exactCounts.get(token) === 1);
+    const unique = [...exactWords(region.label)].some((token) => spokenExact.has(token) && exactCounts.get(token) === 1);
     if (overlap.length < 2 && !unique) continue;
     const score = regionMatchScore(text, region);
     if (score > currentScore + 2 && score > bestScore) { best = region; bestScore = score; }

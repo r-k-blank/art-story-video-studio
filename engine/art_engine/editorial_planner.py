@@ -96,6 +96,13 @@ def _tokens(value: Any) -> set[str]:
     return {word for word in singular if word not in STOP_WORDS}
 
 
+def _exact_words(value: Any) -> set[str]:
+    """Words exactly as written, only lower-cased and without a possessive: no
+    singular, so "heads" is not "head". Mirrors exactWords in region-matching.ts."""
+    words = re.findall(r"[a-z0-9']+", str(value or "").lower())
+    return {word for word in (w[:-2] if w.endswith("'s") else w for w in words) if word not in STOP_WORDS}
+
+
 def _subject_tokens(region: dict[str, Any]) -> set[str]:
     """The curated words that identify a region: its label and keywords, never
     its free-text reason, which may mention neighbouring subjects."""
@@ -108,16 +115,20 @@ def _named_region(text: str, regions: list[dict[str, Any]], current_id: str | No
     """The region the spoken words clearly name, or None.
 
     Clear means at least two of the region's subject words, or one word of its
-    label that no other region uses, and a score margin over the current
-    region. A single shared or descriptive word never moves the camera.
+    label, spoken exactly as written, that no other region uses, and a score
+    margin over the current region. A single shared or descriptive word never
+    moves the camera, and a single word in another form never does either:
+    "Its head steward" does not name "Oversized seed heads".
     """
     text_tokens = _tokens(text)
     if not text_tokens:
         return None
+    spoken_exact = _exact_words(text)
     counts: dict[str, int] = {}
     for region in regions:
-        for token in _subject_tokens(region):
-            counts[token] = counts.get(token, 0) + 1
+        subject = " ".join([str(region.get("label", region.get("focus_label", ""))), " ".join(region.get("keywords") or [])])
+        for word in _exact_words(subject):
+            counts[word] = counts.get(word, 0) + 1
     current = next((region for region in regions if region.get("id") == current_id), None)
     current_score = _region_score(text, current) if current else 0.0
     excluded = {current_id, "region-overview", *(exclude_ids or set())}
@@ -127,8 +138,8 @@ def _named_region(text: str, regions: list[dict[str, Any]], current_id: str | No
         if region.get("id") in excluded:
             continue
         overlap = text_tokens & _subject_tokens(region)
-        label_tokens = _tokens(region.get("label", region.get("focus_label", "")))
-        unique = any(token in label_tokens and counts.get(token) == 1 for token in overlap)
+        label_words = _exact_words(region.get("label", region.get("focus_label", "")))
+        unique = any(word in spoken_exact and counts.get(word) == 1 for word in label_words)
         if len(overlap) < 2 and not unique:
             continue
         score = _region_score(text, region)
