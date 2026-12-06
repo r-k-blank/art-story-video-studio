@@ -11,6 +11,11 @@ from .camera_framing import (JOINABLE_MOTIONS, box_share_inside, region_framing,
 PACING = {"calm": (4.8, 2.4, 7.0), "balanced": (3.8, 2.0, 5.6), "detailed": (2.9, 1.8, 4.4)}
 # Below this viewport share, a named subject counts as off screen.
 SUBJECT_VISIBLE_SHARE = .5
+# A detail inside a named subject stands for that subject only while its box
+# covers at least this share of the subject's box (a principal part, not a hand
+# of a whole figure). Mirrored by DETAIL_COVERS_SUBJECT in narrative-camera.ts;
+# keep both in step.
+DETAIL_COVERS_SUBJECT = .2
 # A hard cut between framings closer than this is a jump cut, not an edit.
 JUMP_CUT_CHANGE = .3
 # Framings closer than this read as the same shot when they return.
@@ -91,8 +96,10 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def _tokens(value: Any) -> set[str]:
-    words = re.findall(r"[a-z0-9']+", str(value or "").lower())
-    singular = {_singular(word[:-2] if word.endswith("'s") else word) for word in words}
+    words = (word[:-2] if word.endswith("'s") else word for word in re.findall(r"[a-z0-9']+", str(value or "").lower()))
+    # A stop word is dropped as written, before "does" can lose its "s" and
+    # pass as "doe". Mirrors meaningfulTokens in region-matching.ts.
+    singular = {_singular(word) for word in words if word not in STOP_WORDS}
     return {word for word in singular if word not in STOP_WORDS}
 
 
@@ -153,8 +160,9 @@ def _show_named_subjects(beats: list[dict[str, Any]], regions: list[dict[str, An
 
     When a shot's narration clearly names another verified region that its
     final framing does not show, the shot becomes a continuous journey from its
-    planned framing to that subject. The opening keeps the hook's framing; a
-    subject that is already the shot's origin is on screen when it is named.
+    planned framing to that subject, also when it opens out from a small detail
+    of that subject. The opening keeps the hook's framing; a subject that is
+    already the shot's origin is on screen when it is named.
     """
     repairs: list[str] = []
     source_aspect = float(document.get("source_aspect", 1.0))
@@ -168,10 +176,13 @@ def _show_named_subjects(beats: list[dict[str, Any]], regions: list[dict[str, An
                               {str(beat.get("from_region_id"))} if beat.get("from_region_id") else set())
         if not named or visible_fraction(named, beat, source_aspect, target_aspect) >= SUBJECT_VISIBLE_SHARE:
             continue
-        # A detail inside the named subject (the man within "man and woman
-        # turning toward him") already shows that subject; the closer view stays.
+        # A detail inside the named subject stands for it only as a principal
+        # part: the man within "man and woman turning toward him" keeps his
+        # closer view, but a hand gripping hair does not show the head it holds,
+        # so the camera opens out to the subject.
         current = by_id.get(current_id)
-        if current and box_share_inside(current, named) >= SUBJECT_VISIBLE_SHARE:
+        if (current and box_share_inside(current, named) >= SUBJECT_VISIBLE_SHARE
+                and box_share_inside(named, current) >= DETAIL_COVERS_SUBJECT):
             continue
         size = str(beat.get("shot_size", "medium")).lower()
         small = float(named.get("width") or 0) * float(named.get("height") or 0) < .02 or named.get("kind") == "face"

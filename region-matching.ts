@@ -46,9 +46,11 @@ export function meaningfulTokens(value: any, options: { stem?: boolean } = {}): 
     cloak: "garment", clothed: "garment", clothing: "garment", gown: "garment", robe: "garment",
     fabric: "garment", textile: "garment", dress: "garment", dressed: "garment",
   };
-  const words = String(value || "").toLowerCase().match(/[a-z0-9']{3,}/g) || [];
-  return new Set(words.map((word) => {
-    const possessiveFree = word.replace(/'s$/, "");
+  // A stop word is dropped as written, before "his" or "its" can lose its "s"
+  // and pass as the content word "hi" or "it".
+  const words = (String(value || "").toLowerCase().match(/[a-z0-9']{3,}/g) || [])
+    .map((word) => word.replace(/'s$/, "")).filter((word) => !stop.has(word));
+  return new Set(words.map((possessiveFree) => {
     const singular = IRREGULAR_PLURALS[possessiveFree] ?? (possessiveFree.endsWith("ss") ? possessiveFree : possessiveFree.replace(/s$/, ""));
     const base = options.stem === false || singular.length <= 5 ? singular : singular.replace(/(ing|ed)$/, "");
     return aliases[base] || base;

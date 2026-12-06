@@ -48,6 +48,12 @@ export function narrativePayoffSeconds(narrative: any, words: any): number | nul
 export function usesNarrativeCamera(syncMode: string, pkg: any): boolean {
   return syncMode === "hybrid" && Array.isArray(pkg?.story?.narrative_beats) && pkg.story.narrative_beats.length > 0;
 }
+/** A detail inside a named subject stands for that subject only while its box
+ * covers at least this share of the subject's box: a principal part, such as the
+ * man (27%) within "man and woman turning toward him", not a hand (8%) within
+ * "young man holds the severed head by its hair". Mirrors DETAIL_COVERS_SUBJECT
+ * in editorial_planner.py; keep both in step. */
+export const DETAIL_COVERS_SUBJECT = .2;
 type Pace = { target: number; min: number; max: number };
 /** Cut times inside one long passage: the spoken boundaries closest to an even
  * rhythm, preferring sentence ends, then clause ends. Every piece lasts at least
@@ -97,6 +103,11 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
   };
   const shownBox = (region: any) => region?.id === "region-overview" && fullView
     ? { x: (1 - fullView.width) / 2, y: (1 - fullView.height) / 2, width: fullView.width, height: fullView.height } : region;
+  // A detail stands for the wider subject it belongs to only when it is a principal
+  // part of it: the man keeps his close-up when the words name "man and woman
+  // turning toward him", but a hand gripping hair does not show the head it holds.
+  const standsFor = (detail: any, subject: any) =>
+    boxShareInside(detail, subject) >= .5 && boxShareInside(subject, detail) >= DETAIL_COVERS_SUBJECT;
   const shots: any[] = [];
   narrative.forEach((beat, index) => {
     const aligned = words.slice(spans[index].start, spans[index].end);
@@ -121,9 +132,10 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
         // The ending opens out to the whole painting, which also prepares a loop.
         target = { focus_label: overview.label, region_id: overview.id, x: overview.anchor_x ?? .5, y: overview.anchor_y ?? .5, zoom: 1 };
         instruction = "slow_pullback";
-      } else if (named && boxShareInside(named, shownBox(current)) < .5 && boxShareInside(current, named) < .5) {
-        // The named subject is neither in the current frame nor the subject the
-        // current frame is a detail of, so the camera goes to it.
+      } else if (named && boxShareInside(named, shownBox(current)) < .5 && !standsFor(current, named)) {
+        // The named subject is not in the current frame, and the frame is not a
+        // principal part of it, so the camera goes to it: across the painting,
+        // or opening out from a small detail to the whole subject.
         const framing = framingFor(named);
         target = { focus_label: named.label, region_id: named.id, x: framing.x, y: framing.y, zoom: framing.zoom, from_region_id: current.id, subject_source: "spoken words" };
         instruction = "continuous_reframe";

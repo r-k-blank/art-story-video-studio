@@ -54,6 +54,8 @@ class SpokenSubjectTests(unittest.TestCase):
         self.assertEqual(_tokens("children sit at the tables"), {"child", "sit", "table"})
         self.assertEqual(_tokens("These small turns gather the family's attention"), {"turn", "gather", "family", "attention"})
         self.assertEqual(_tokens("men and women; two knives"), {"man", "woman", "knife"})
+        # Stop words are dropped as written, so "does" never passes as "doe" (mirrors meaningfulTokens).
+        self.assertEqual(_tokens("offering his own head, as its owner does"), {"offering", "head", "owner"})
 
     def test_a_subject_is_named_by_two_words_or_a_unique_label_word(self):
         self.assertEqual(_named_region("children sit at a table across the room", REGIONS, "pair")["id"], "child-table")
@@ -103,6 +105,44 @@ class SpokenSubjectTests(unittest.TestCase):
         self.assertTrue(any("Child in pale blouse" in repair for repair in report["automatic_repairs"]))
         self.assertAlmostEqual(report["zoom_limit"], 1.745, places=3)
         self.assertEqual(third["zoom"], 1.745, "a small subject takes the resolution limit, never a bigger upscale")
+
+    def test_a_small_detail_opens_out_to_the_subject_the_words_name(self):
+        # Found with Caravaggio's David with the Head of Goliath (5 December 2026); mirrored in tests/narrative-camera.test.ts.
+        regions = [
+            {"id": "region-overview", "label": "Full composition", "kind": "composition", "x": 0, "y": 0, "width": 1, "height": 1,
+             "anchor_x": .5, "anchor_y": .5, "confidence": 1, "quality_score": 1},
+            {"id": "hand", "label": "Young man's extended right hand gripping hair", "kind": "object", "x": .744, "y": .432, "width": .126,
+             "height": .093, "anchor_x": .801, "anchor_y": .472, "confidence": .686, "quality_score": .859, "keywords": ["right hand", "grip", "hair"]},
+            {"id": "holding", "label": "Young man holds the severed head by its hair", "kind": "action", "x": .744, "y": .432, "width": .256,
+             "height": .568, "anchor_x": .805, "anchor_y": .486, "confidence": .616, "quality_score": .827,
+             "keywords": ["gripping hair", "severed head", "hand", "contact"]},
+            {"id": "face", "label": "Severed man's face", "kind": "face", "x": .721, "y": .655, "width": .244, "height": .224,
+             "anchor_x": .839, "anchor_y": .748, "confidence": .649, "quality_score": .842, "keywords": ["face", "open mouth", "moustache", "eyes"]},
+        ]
+        script = "The severed head in this painting is the painter's own face. A man sentenced to beheading, offering his own head."
+        words, duration = words_for(script)
+        shots = [{"start_seconds": 0, "region_id": "face", "shot_size": "close", "motion": "hook_reveal", "transition": "continuous"},
+                 {"start_seconds": word_start(words, 11), "region_id": "hand", "shot_size": "close", "motion": "slow_push", "transition": "hard_cut"}]
+        result = plan_edit({"duration": duration, "format": "vertical", "camera_pacing": "detailed", "image_dimensions": {"width": 5922, "height": 7329},
+                            "regions": regions, "words": words, "cues": [], "director_plan": {"shots": shots}})
+        opening = [beat for beat in result["beats"] if beat.get("subject_source") == "spoken words"]
+        self.assertEqual(len(opening), 1, "the hand alone does not show the head it holds")
+        self.assertEqual(opening[0]["from_region_id"], "hand")
+        self.assertEqual(opening[0]["region_id"], "holding")
+        self.assertGreaterEqual(visible_fraction(regions[3], opening[0], 5922 / 7329, 9 / 16), .5, "Goliath's face is in the frame")
+
+    def test_a_principal_part_of_the_named_subject_keeps_its_closer_view(self):
+        # The man covers 27% of "man and woman turning toward him": attention on him stays on him.
+        regions = copy.deepcopy(REGIONS)
+        regions[2]["keywords"] = ["man entering", "woman turning", "mutual attention"]
+        script = "Nobody in this room expected the man in the doorway. These small turns gather the family's attention on the man who has just entered."
+        words, duration = words_for(script)
+        shots = [{"start_seconds": 0, "region_id": "man", "shot_size": "medium", "motion": "hook_reveal", "transition": "continuous"},
+                 {"start_seconds": word_start(words, 10), "region_id": "man", "shot_size": "medium", "motion": "slow_push", "transition": "continuous"}]
+        result = plan_edit({"duration": duration, "format": "vertical", "camera_pacing": "detailed", "image_dimensions": {"width": 1571, "height": 1523},
+                            "regions": regions, "words": words, "cues": [], "director_plan": {"shots": shots}})
+        self.assertTrue(all(beat.get("subject_source") != "spoken words" for beat in result["beats"]))
+        self.assertEqual(result["report"]["spoken_subject_repairs"], 0)
 
     def test_a_subject_already_visible_in_the_frame_is_left_alone(self):
         words, _ = words_for(SCRIPT)

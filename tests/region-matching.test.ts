@@ -48,6 +48,9 @@ test("the words name a region only through two subject words or a unique label w
   const { namedRegion, boxShareInside, meaningfulTokens } = await import("../region-matching.js");
   assert.deepEqual([...meaningfulTokens("children sit at the tables")], ["child", "sit", "table"]);
   assert.deepEqual([...meaningfulTokens("These small turns gather attention")], ["turn", "gather", "attention"], "descriptive words name nothing");
+  // Found with Caravaggio's David (5 December 2026): "his" lost its "s" and matched a reason's "his clothing" as "hi".
+  assert.deepEqual([...meaningfulTokens("offering his own head, as its owner has")], ["offer", "head", "owner"], "stop words are dropped as written");
+  assert.equal(regionMatchScore("his own head", { label: "Standing figure", reason: "Frames his clothing" }), 0);
   const scene = [
     { id: "region-overview", label: "Full composition", keywords: ["painting"], confidence: 1, quality_score: 1, x: 0, y: 0, width: 1, height: 1 },
     { id: "man", label: "Man in dark coat and brown cloak", keywords: ["man", "dark coat"], kind: "object", confidence: .66, quality_score: .85, x: .155, y: .238, width: .177, height: .54 },
