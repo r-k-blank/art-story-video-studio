@@ -180,8 +180,38 @@ def _signature_frame(frame: np.ndarray, channel: str, opacity: float) -> np.ndar
     return cv2.addWeighted(frame, 1.0 - opacity, signed, opacity, 0)
 
 
+def _centre_bounds(frame: tuple[int, int, int, int], zoom: float) -> tuple[float, float, float, float]:
+    """Normalised (low x, high x, low y, high y) of the centre `_camera_affine` can show at this zoom."""
+    source_w, source_h, width, height = frame
+    base_w, base_h = _base_view(source_w, source_h, width, height)
+    sx, sy = base_w / zoom / width, base_h / zoom / height
+    fit = min(1., (source_w - 1) / ((width - 1) * sx), (source_h - 1) / ((height - 1) * sy))
+    half_w, half_h = (width - 1) * sx * fit / 2, (height - 1) * sy * fit / 2
+    return half_w / source_w, (source_w - 1 - half_w) / source_w, half_h / source_h, (source_h - 1 - half_h) / source_h
+
+
+def _reachable_pose(pose: dict[str, float], frame: tuple[int, int, int, int] | None) -> dict[str, float]:
+    """The framing the export actually shows for this pose.
+
+    The renderer keeps the frame inside the painting, and how far it can go
+    depends on the zoom. Interpolating between requested anchors near an edge
+    while the zoom changes made the shown centre first move towards the edge,
+    then turn back. Between two reachable poses every interpolated pose stays
+    reachable (the limit is convex in the zoom), so each move goes one way.
+    Whole-painting poses (zoom below 1) are centred by their own geometry.
+    """
+    if frame is None or pose["zoom"] < 1.0 - 1e-9:
+        return pose
+    low_x, high_x, low_y, high_y = _centre_bounds(frame, pose["zoom"])
+    return {"x": _clamp(pose["x"], low_x, high_x), "y": _clamp(pose["y"], low_y, high_y), "zoom": pose["zoom"]}
+
+
 def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]:
     fps = int(_clamp(float(plan.get("fps", 60)), 24, 60))
+    # [source width, source height, frame width, frame height] from prepared_camera_plan.
+    # Without it (older callers) poses are interpolated as requested.
+    frame_geometry = plan.get("camera_frame")
+    reach_frame = tuple(int(value) for value in frame_geometry) if frame_geometry else None
     duration = max(0.1, float(plan.get("duration", 1.0)))
     frame_count = max(2, round(duration * fps))
     beats = list(plan.get("beats") or [])
@@ -332,6 +362,10 @@ def build_camera_path(plan: dict[str, Any]) -> tuple[np.ndarray, dict[str, Any]]
                 "zoom": target["zoom"] * 1.004,
             })
 
+        start_pose = _reachable_pose(start_pose, reach_frame)
+        end_pose = _reachable_pose(end_pose, reach_frame)
+        if curve_control is not None:
+            curve_control = _reachable_pose(curve_control, reach_frame)
         beat_frames = max(1, end - start)
         for frame in range(start, end):
             local = frame - start
@@ -549,10 +583,12 @@ def _base_view(source_w: int, source_h: int, width: int, height: int) -> tuple[f
 
 
 def prepared_camera_plan(plan: dict[str, Any], source_w: int, source_h: int, width: int, height: int) -> tuple[dict[str, Any], bool]:
-    """The plan with the minimum zoom whole-painting shots need, and whether any exist."""
+    """The plan with the minimum zoom whole-painting shots need, whether any exist,
+    and the frame geometry the path uses to move only between framings it can show."""
     whole_requested = any(isinstance(beat, dict) and beat.get("framing") == "whole" for beat in plan.get("beats") or [])
+    plan = {**plan, "camera_frame": [int(source_w), int(source_h), int(width), int(height)]}
     if whole_requested:
-        plan = {**plan, "minimum_zoom": contain_zoom(source_w, source_h, width, height)}
+        plan["minimum_zoom"] = contain_zoom(source_w, source_h, width, height)
     return plan, whole_requested
 
 

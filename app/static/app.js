@@ -1864,6 +1864,27 @@ function safeCameraPose(pose = {}) {
   };
 }
 
+/**
+ * The framing the export actually shows for this pose; mirrors _reachable_pose and
+ * _centre_bounds in camera_renderer.py. frame = [sourceW, sourceH, frameW, frameH].
+ * Interpolating only between reachable poses keeps each move going one way, instead
+ * of first drifting towards an edge while the zoom changes.
+ */
+function reachableCameraPose(pose, frame) {
+  if (!frame || pose.zoom < 1 - 1e-9) return pose;
+  const [sourceW, sourceH, width, height] = frame;
+  const baseW = sourceW / sourceH >= width / height ? sourceH * (width / height) : sourceW;
+  const baseH = sourceW / sourceH >= width / height ? sourceH : sourceW / (width / height);
+  const sx = baseW / pose.zoom / width, sy = baseH / pose.zoom / height;
+  const fit = Math.min(1, (sourceW - 1) / ((width - 1) * sx), (sourceH - 1) / ((height - 1) * sy));
+  const halfW = (width - 1) * sx * fit / 2, halfH = (height - 1) * sy * fit / 2;
+  return {
+    x: cameraClamp(pose.x, halfW / sourceW, (sourceW - 1 - halfW) / sourceW),
+    y: cameraClamp(pose.y, halfH / sourceH, (sourceH - 1 - halfH) / sourceH),
+    zoom: pose.zoom,
+  };
+}
+
 function lerpCameraPose(from, to, progress) {
   return {
     x: from.x + (to.x - from.x) * progress,
@@ -1901,7 +1922,7 @@ function containCameraZoom(imageWidth, imageHeight, frameWidth, frameHeight) {
   return Math.min(1, target / source, source / target);
 }
 
-function renderedCameraPoseAt(beats, timeSec, duration, fps = 60, wholeZoom = 1) {
+function renderedCameraPoseAt(beats, timeSec, duration, fps = 60, wholeZoom = 1, frameGeometry = null) {
   const frameCount = Math.max(2, Math.round(Math.max(0.1, duration) * fps));
   const frame = Math.max(0, Math.min(frameCount - 1, Math.floor(Math.max(0, timeSec) * fps)));
   let previous = { x: 0.5, y: 0.5, zoom: 1 };
@@ -2008,6 +2029,9 @@ function renderedCameraPoseAt(beats, timeSec, duration, fps = 60, wholeZoom = 1)
       });
     }
 
+    startPose = reachableCameraPose(startPose, frameGeometry);
+    endPose = reachableCameraPose(endPose, frameGeometry);
+    if (curveControl) curveControl = reachableCameraPose(curveControl, frameGeometry);
     const beatFrames = Math.max(1, end - start);
 
     if (frame >= start && frame < end) {
@@ -2185,7 +2209,8 @@ function drawCanvasPreviewFrame(timeSec = 0) {
     if (beatSync && state.project.music_beats && $('#use-music')?.checked !== false) beats = beatSync.snapCutsToBeats(beats, state.project.music_beats, state.project.captions?.words || []).beats;
 
     const wholeZoom = beats.some((beat) => beat.framing === 'whole') ? containCameraZoom(img.naturalWidth, img.naturalHeight, canvas.width, canvas.height) : 1;
-    const cameraPose = renderedCameraPoseAt(beats, timeSec || 0, totalDuration, $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60), wholeZoom);
+    const cameraPose = renderedCameraPoseAt(beats, timeSec || 0, totalDuration, $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60), wholeZoom,
+      [img.naturalWidth, img.naturalHeight, canvas.width, canvas.height]);
     const i = cameraPose.activeIndex;
     const z = cameraPose.zoom;
     const cx = cameraPose.x;

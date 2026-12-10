@@ -236,7 +236,8 @@ def build_effect_review_sheet(image_path: str, output_path: str, effects: list[d
                 or not 16 <= min(camera_width, camera_height) or max(camera_width, camera_height) > 1920
                 or camera_fps not in {24, 25, 30, 50, 60}):
             raise ValueError("Invalid camera plan for spotlight review.")
-        camera_path, _ = build_camera_path({**camera_plan, "fps": camera_fps, "duration": camera_duration})
+        camera_path, _ = build_camera_path({**camera_plan, "fps": camera_fps, "duration": camera_duration,
+                                            "camera_frame": [source_w, source_h, camera_width, camera_height]})
         target_aspect = camera_width / camera_height
         if source_w / source_h >= target_aspect:
             base_h, base_w = float(source_h), float(source_h) * target_aspect

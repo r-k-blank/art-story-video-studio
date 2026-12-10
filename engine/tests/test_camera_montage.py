@@ -8,7 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from art_engine.camera_renderer import _camera_failure_reasons, build_camera_path, render_camera
+from art_engine.camera_renderer import (_camera_failure_reasons, build_camera_path, camera_affine_function,
+                                       prepared_camera_plan, render_camera)
 from art_engine.editorial_planner import plan_edit
 
 
@@ -245,6 +246,32 @@ class CameraMontageTests(unittest.TestCase):
             self.assertEqual(report["failure_reasons"], [])
             self.assertEqual(report["encoded_frames"], 240)
             self.assertEqual(len(report["automatic_motion_repairs"]), 1)
+
+    def test_move_away_from_an_edge_never_starts_in_the_wrong_direction(self):
+        # The Ambassadors Short (2026-12-09): from the left man's full figure, near
+        # the left edge at zoom 1.04, to the right man's face at zoom 2.35. The
+        # shown centre used to slide left for 0.13 s before travelling right.
+        frame = [9800, 9656, 1080, 1920]
+        affine = camera_affine_function(*frame, False)
+        centre = np.array([(frame[2] - 1) / 2, (frame[3] - 1) / 2, 1.0])
+        for mode in ["continuous_reframe", "smooth_focus", "guided_pan", "slow_pullback", "slow_push"]:
+            beats = [{"start_seconds": 0, "end_seconds": 3, "x": .223, "y": .555, "zoom": 1.037, "edit_instruction": "ambient_drift"},
+                     {"start_seconds": 3, "end_seconds": 6, "x": .857, "y": .199, "zoom": 2.35, "edit_instruction": mode}]
+            path, _ = build_camera_path({"fps": 30, "duration": 6, "beats": beats, "camera_frame": frame})
+            shown = np.array([affine(x, y, zoom)[0] @ centre for x, y, zoom in path[89:180]]) / frame[:2]
+            steps = np.diff(shown, axis=0)
+            self.assertTrue((steps[:, 0] >= -1e-9).all(), f"{mode}: the camera moves left before moving right")
+            self.assertTrue((steps[:, 1] <= 1e-9).all(), f"{mode}: the camera moves down before moving up")
+            # The path is the framing actually shown: nothing is clamped at render time.
+            np.testing.assert_allclose(shown, path[89:180, :2], atol=1e-9)
+        # Older callers without the frame geometry keep the requested anchors.
+        unclamped, _ = build_camera_path({"fps": 30, "duration": 6, "beats": beats})
+        self.assertAlmostEqual(unclamped[0, 0], .223 - .018 / 1.037, places=6)
+
+    def test_prepared_plan_carries_the_frame_geometry(self):
+        plan, whole = prepared_camera_plan({"beats": [{"x": .5, "y": .5, "zoom": 1}]}, 3000, 1200, 1080, 1920)
+        self.assertFalse(whole)
+        self.assertEqual(plan["camera_frame"], [3000, 1200, 1080, 1920])
 
 
 if __name__ == "__main__":

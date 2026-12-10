@@ -50,7 +50,7 @@ async function main() {
     for (const sample of JSON.parse(samples.stdout)) {
       const actual = await page.evaluate((test) => test.samples.map(({ frame }) => {
         const sampleFps = test.fps || 30;
-        const pose = renderedCameraPoseAt(test.beats, (frame + .001) / sampleFps, 6, sampleFps);
+        const pose = renderedCameraPoseAt(test.beats, (frame + .001) / sampleFps, 6, sampleFps, 1, test.frame || null);
         return [pose.x, pose.y, pose.zoom];
       }), sample);
       actual.forEach((pose, index) => pose.forEach((value, axis) => assert.ok(Math.abs(value - sample.samples[index].pose[axis]) < 1e-8, 'Camera preview must match exported motion')));
