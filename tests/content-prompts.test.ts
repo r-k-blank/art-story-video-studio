@@ -83,3 +83,20 @@ test("a name in the turn must say who the person is to the story", () => {
   assert.deepEqual(unintroducedNames("Anna Landolt, the woman he loved, sat for it. Later Landolt's letters stopped.", "Later Landolt's letters stopped.", known), [], "a possessive of a name introduced earlier");
   assert.deepEqual(unintroducedNames("Then Anna Landolt's husband left.", "Then Anna Landolt's husband left.", known), ["Anna Landolt's"], "a new person's possessive still needs an introduction");
 });
+
+test("titles, places and group adjectives are not unintroduced people", () => {
+  // Found with The Garden of Earthly Delights and Las Meninas (10 December 2026): five drafts failed on these.
+  const bosch = { artist: "Hieronymus Bosch", title: "The Garden of Earthly Delights" };
+  const check = (text: string, who = bosch) => unintroducedNames(`Look at the harp. ${text}`, text, who);
+  assert.deepEqual(check("Then Spain's King Philip gave it away."), [], "a title inside the name says who he is");
+  assert.deepEqual(check("King Philip the Second gave it away."), [], "a title opening the sentence says who he is");
+  assert.deepEqual(check("He gave it to a monastery of Hieronymite monks."), [], "an adjective before a common noun is not a person");
+  assert.deepEqual(check("In 1517 it hung in Brussels' Nassau palace."), [], "a place's possessive before a common noun is not a person");
+  assert.deepEqual(check("Then it went to El Escorial."), [], "a foreign article starts a place name");
+  assert.deepEqual(check("He wears the cross of the Order of Santiago.", { artist: "Diego Velázquez", title: "Las Meninas" }), [], "a word after 'of' in a capitalised title is part of the title");
+  assert.deepEqual(check("Then the dealer Ambroise Vollard sold it.", { artist: "Edgar Degas", title: "Monsieur and Madame Manet" }), [], "a dealer is a role");
+  // Still caught: a person with no role, and one after a lowercase 'of'.
+  assert.deepEqual(check("He painted a portrait of Lizzie."), ["Lizzie"]);
+  assert.deepEqual(check("Then Anna Landolt bought it."), ["Anna Landolt"]);
+  assert.deepEqual(check("Then Philip gave it away."), ["Philip"]);
+});

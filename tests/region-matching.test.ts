@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enrichBeatsWithRegions, regionMatchScore } from "../region-matching.js";
+import { enrichBeatsWithRegions, keepRegionIds, regionMatchScore } from "../region-matching.js";
 
 const regions = [
   { id: "region-overview", label: "Whole composition", kind: "environment", anchor_x: .5, anchor_y: .5, confidence: 1, quality_score: 1,
@@ -78,4 +78,23 @@ test("the words name a region only through two subject words or a unique label w
   assert.equal(boxShareInside(scene[3], scene[2]), 0);
   assert.equal(boxShareInside({ anchor_x: .5, anchor_y: .4 }, scene[2]), 1);
   assert.equal(boxShareInside(scene[3], { anchor_x: .5 }), 0, "an origin without a box cannot vouch for visibility");
+});
+
+test("refreshed regions keep the ids the story already uses", () => {
+  // Found with The Garden of Earthly Delights (10 December 2026): a refresh renumbered the regions by
+  // confidence, so the story's region ids named other regions or none and the narrative camera fell back.
+  const previous = [{ id: "region-overview", label: "Full composition" }, { id: "region-1", label: "Harp" }, { id: "region-2", label: "Sheet music" }, { id: "region-3", label: "Owl" }];
+  const fresh = {
+    regions: [{ id: "region-1", label: "Sheet music" }, { id: "region-2", label: "Tree-Man" }, { id: "region-3", label: "Harp" }, { id: "region-overview", label: "Full composition" }],
+    focal_points: [{ label: "Sheet music", region_id: "region-1" }, { label: "Tree-Man", region_id: "region-2" }],
+    first_frame: { version: 1, regions: { "region-1": { score: 9 }, "region-2": { score: 5 }, "region-3": { score: 7 } } },
+  };
+  const kept = keepRegionIds(previous, fresh);
+  assert.deepEqual(kept.regions.map(r => `${r.id}=${r.label}`), ["region-2=Sheet music", "region-4=Tree-Man", "region-1=Harp", "region-overview=Full composition"],
+    "known labels keep their ids; a new region takes an id no earlier region used");
+  assert.deepEqual(kept.focal_points.map(p => p.region_id), ["region-2", "region-4"]);
+  assert.deepEqual(kept.first_frame.regions, { "region-2": { score: 9 }, "region-4": { score: 5 }, "region-1": { score: 7 } });
+  assert.deepEqual(keepRegionIds([], fresh), fresh, "without earlier regions nothing changes");
+  const twins = keepRegionIds([{ id: "region-1", label: "Hand" }, { id: "region-2", label: "Hand" }], { regions: [{ id: "region-1", label: "Hand" }, { id: "region-2", label: "Hand" }] });
+  assert.deepEqual(twins.regions.map(r => r.id), ["region-1", "region-2"], "an ambiguous label keeps the engine's ids");
 });

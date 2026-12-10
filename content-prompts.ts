@@ -164,7 +164,15 @@ export function hookTextIssues(text: string): string[] {
 const ROLE_WORDS = new Set(["painter", "artist", "poet", "writer", "wife", "husband", "widow", "fiancee", "fiancée", "lover", "mistress", "muse", "model",
   "sister", "brother", "daughter", "son", "mother", "father", "niece", "nephew", "aunt", "uncle", "cousin", "friend", "rival", "patron", "king", "queen",
   "prince", "princess", "emperor", "empress", "duke", "duchess", "lord", "lady", "saint", "critic", "historian", "scholar", "doctor", "priest", "pope",
-  "general", "admiral", "student", "teacher", "pupil", "servant", "maid", "goddess", "god", "hero", "heroine"]);
+  "general", "admiral", "student", "teacher", "pupil", "servant", "maid", "goddess", "god", "hero", "heroine", "dealer", "collector", "merchant",
+  "monk", "nun", "friar", "abbot", "bishop", "cardinal", "canon", "governor", "commander", "chamberlain", "infanta", "infante", "count", "countess",
+  "baron", "baroness", "marquis", "archduke", "archduchess", "regent"]);
+// Common nouns that turn the capitalised word before them into an adjective ("Hieronymite monks", "Brussels' Nassau palace").
+const GROUP_NOUNS = new Set(["monks", "nuns", "friars", "priests", "knights", "soldiers", "troops", "painters", "artists", "merchants", "sailors",
+  "rulers", "family", "dynasty", "court", "order", "monastery", "convent", "church", "chapel", "cathedral", "palace", "castle", "collection",
+  "school", "workshop", "style", "army", "navy", "fleet", "empire", "kingdom", "republic", "museum", "gallery"]);
+// Articles that open foreign place names ("El Escorial", "Los Angeles").
+const FOREIGN_ARTICLES = /^(?:de|van|von|da|di|del|la|le|el|los|las|les|il|lo)$/i;
 // "a young woman, perhaps Anna Landolt" still does not say who she is to the story.
 const PLACE_WORDS = new Set(["in", "at", "from", "to", "near", "into", "across", "through", "toward", "towards", "outside", "inside"]);
 // Sentence openers that are capitalised only because they start the sentence.
@@ -183,7 +191,7 @@ const NOT_NAMES = new Set(["I", "God", "Christ", "Bible", "Monday", "Tuesday", "
  * wanted to marry"; "the painter Rossetti"). Returns the names, in order. */
 export function unintroducedNames(script: string, passage: string, known: { artist?: string; title?: string } = {}): string[] {
   // A possessive is the same name: "Dadd's father" names the artist Dadd, and "Siddal's" someone already introduced.
-  const bare = (word: string) => word.replace(/['’]s$/iu, "");
+  const bare = (word: string) => word.replace(/['’]s$/iu, "").replace(/(?<=s)['’]$/u, "");
   const knownWords = new Set(`${known.artist || ""} ${known.title || ""}`.split(/[^\p{L}'’-]+/u).filter(Boolean).map(word => bare(word).toLowerCase()));
   const start = Math.max(0, script.indexOf(passage)), before = script.slice(0, start);
   const found: string[] = [];
@@ -199,8 +207,14 @@ export function unintroducedNames(script: string, passage: string, known: { arti
     const preceding = passage.slice(0, index), following = passage.slice(index + name.length);
     // A single capitalised word at the start of a sentence is ordinary capitalisation.
     if (sentenceStart && words.length < 2) continue;
-    const meaningful = words.filter(word => !NOT_NAMES.has(bare(word)) && !knownWords.has(bare(word).toLowerCase()) && !/^(de|van|von|da|di|del|la|le)$/i.test(word));
+    const meaningful = words.filter(word => !NOT_NAMES.has(bare(word)) && !knownWords.has(bare(word).toLowerCase()) && !FOREIGN_ARTICLES.test(word));
     if (!meaningful.length || (sentenceStart && meaningful.length < 2)) continue;
+    // A title is a role: "King Philip", "Spain's King" (the name after it is introduced by the title).
+    if (words.some(word => ROLE_WORDS.has(bare(word).toLowerCase()))) continue;
+    // Before a common noun the capitalised words are an adjective or a place, not a person ("Hieronymite monks", "Brussels' Nassau palace").
+    if (GROUP_NOUNS.has(/^\s+(\p{Ll}+)/u.exec(following)?.[1] || "")) continue;
+    // One word after "of" in a capitalised title belongs to the title ("the Order of Santiago", "the Duke of Alba").
+    if (meaningful.length === 1 && /\p{Lu}[\p{L}'’-]*\s+of\s+$/u.test(preceding)) continue;
     // One word after a preposition of place is a place ("in London"), not a person.
     if (meaningful.length === 1 && PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase())) continue;
     // One word after an article is a thing or an adjective ("the Argus", "the approaching Argus", "an African crew member"), not a person.

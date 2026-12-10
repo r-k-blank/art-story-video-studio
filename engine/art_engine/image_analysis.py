@@ -122,6 +122,11 @@ def _infer_path_endpoint(
         d1, d2 = math.hypot(x1 - ax, y1 - ay), math.hypot(x2 - ax, y2 - ay)
         far = (x1, y1) if d1 > d2 else (x2, y2)
         near = (x2, y2) if d1 > d2 else (x1, y1)
+        # The tip must stay in the region the model named: a long edge that
+        # leaves it (a floor, a frame) is not the tool and would move the
+        # anchor onto another subject.
+        if not near_semantic(*far):
+            continue
         if prefer_lower and far[1] < ay - height * 0.05:
             continue
         if not prefer_lower and far[1] < ay - height * 0.22:
@@ -241,6 +246,13 @@ def first_frame_metrics(
     }
 
 
+# Saliency alone proposes at most 20 regions. Named regions from the vision model
+# are all kept, up to 24: its prompt allows 18 focal and 4 action regions
+# (visionLimits in ai-output.ts).
+MAX_SALIENCY_REGIONS = 20
+MAX_SEMANTIC_REGIONS = 24
+
+
 def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatmap_path: str | None = None) -> dict[str, Any]:
     image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
     if image is None:
@@ -296,7 +308,7 @@ def analyze_image(image_path: str, semantic: dict[str, Any] | None = None, heatm
         if any(_iou(norm_box, (b[1][0] / width, b[1][1] / height, b[1][2] / width, b[1][3] / height)) > 0.62 for b in selected):
             continue
         selected.append(candidate)
-        if len(selected) >= 20:
+        if len(selected) >= (min(MAX_SEMANTIC_REGIONS, max(MAX_SALIENCY_REGIONS, len(semantic_points))) if semantic_points else MAX_SALIENCY_REGIONS):
             break
 
     regions: list[Region] = []

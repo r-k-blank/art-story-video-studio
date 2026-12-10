@@ -161,3 +161,39 @@ export function enrichBeatsWithRegions(beats: any[], regions: any[], format: str
     };
   });
 }
+
+/** The local engine numbers regions by confidence each time it runs, so a refresh
+ * can give a region another region's id and leave a story beat pointing at the
+ * wrong detail or at none. Keeps the earlier id of every region whose label is
+ * unambiguous on both sides; a new region gets an id no earlier region used.
+ * Renames the ids in focal_points and first_frame to match. */
+export function keepRegionIds<T extends { regions?: any[]; focal_points?: any[]; first_frame?: any }>(previous: any[], fresh: T): T {
+  if (!previous?.length || !fresh?.regions?.length) return fresh;
+  const OVERVIEW = "region-overview";
+  const counts = (list: any[]) => list.reduce((map, region) => map.set(region.label, (map.get(region.label) || 0) + 1), new Map<string, number>());
+  const before = counts(previous), after = counts(fresh.regions);
+  const previousIds = new Map(previous.map(region => [String(region.id), region.label]));
+  const reserved = new Map<any, string>();
+  for (const region of fresh.regions) {
+    const earlier = previous.find(old => old.label === region.label);
+    if (region.id !== OVERVIEW && earlier && earlier.id !== OVERVIEW && before.get(region.label) === 1 && after.get(region.label) === 1) reserved.set(region, String(earlier.id));
+  }
+  const used = new Set<string>([OVERVIEW, ...reserved.values()]);
+  const rename = new Map<string, string>();
+  for (const region of fresh.regions) {
+    let id = region.id === OVERVIEW ? OVERVIEW : reserved.get(region);
+    if (!id) {
+      const own = String(region.id);
+      if (!used.has(own) && (!previousIds.has(own) || previousIds.get(own) === region.label)) id = own;
+      else for (let n = 1; !id; n++) if (!used.has(`region-${n}`) && !previousIds.has(`region-${n}`)) id = `region-${n}`;
+    }
+    used.add(id);
+    rename.set(String(region.id), id);
+  }
+  const renamed = (id: any) => rename.get(String(id)) ?? id;
+  const result: any = { ...fresh, regions: fresh.regions.map(region => ({ ...region, id: renamed(region.id) })) };
+  if (Array.isArray(fresh.focal_points)) result.focal_points = fresh.focal_points.map(point => point?.region_id ? { ...point, region_id: renamed(point.region_id) } : point);
+  if (fresh.first_frame?.regions) result.first_frame = { ...fresh.first_frame,
+    regions: Object.fromEntries(Object.entries(fresh.first_frame.regions).map(([id, metrics]) => [renamed(id), metrics])) };
+  return result;
+}

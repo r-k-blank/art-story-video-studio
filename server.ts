@@ -53,7 +53,7 @@ import { imageContext } from "./story-api.js";
 import { retentionLint } from "./retention-lint.js";
 import { cameraPacing, cameraBudget, directorInstructions, directorIssues, normalizeDirectorTiming, storyBeatInstructions, fullViewShare, regionFullViewShare, resolutionZoomLimit } from "./camera-director.js";
 import { effectBudget, effectDirectionInstructions, effectDirectionIssues, effectDirectionSchema, montageSchema, effectReviewSchema, effectReviewInstructions } from "./effects-director.js";
-import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions } from "./region-matching.js";
+import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions, keepRegionIds } from "./region-matching.js";
 import { collectWikipediaResearch } from "./research-sources.js";
 
 const execFileAsync = execute;
@@ -2400,9 +2400,12 @@ async function refreshLocalRegions(project: any): Promise<void> {
   const semanticPath = path.join(projDir, "analysis-semantic.json");
   const heatmapPath = path.join(projDir, "analysis-heatmap.jpg");
   fs.writeFileSync(semanticPath, JSON.stringify(project.analysis.result, null, 2), "utf-8");
-  const localAnalysis = await runLocalEngine([
+  const engineAnalysis = await runLocalEngine([
     "analyze-image", "--input", imagePath, "--semantic-json", semanticPath, "--heatmap", heatmapPath,
   ]);
+  // Story beats and saved plans name regions by id: keep the ids the project already uses.
+  const localAnalysis = keepRegionIds(project.analysis.result.regions || [], { ...engineAnalysis, focal_points: engineAnalysis.recommended_points });
+  localAnalysis.recommended_points = localAnalysis.focal_points;
   project.analysis.result.local_engine = localAnalysis.engine;
   project.analysis.result.image_dimensions = localAnalysis.image;
   project.analysis.result.regions = localAnalysis.regions;
