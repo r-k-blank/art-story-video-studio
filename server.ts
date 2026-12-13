@@ -18,6 +18,7 @@ import { applyProjectAudio } from "./voice-manifest.js";
 import { registerStoryApi } from "./story-api.js";
 import { registerNarrativeApi } from "./story-director.js";
 import { alignNarrativeCamera, storyPassageTimes, usesNarrativeCamera } from "./narrative-camera.js";
+import { REEL_PLANNER, alignReelCamera, isReelPlan, isReelProject, publicReel, reelEvidence, reelPlanIssues, registerArtistReelApi, renderReelCamera } from "./artist-reel.js";
 import { productionContext, isDraftPreview } from "./production-context.js";
 import { WorkflowRunner, registerWorkflowApi, copySnapshotAssets } from "./workflow-runner.js";
 import { workflowVoiceServices } from "./workflow-voice.js";
@@ -237,11 +238,12 @@ async function ollamaInfo(): Promise<{ available: boolean; model_ready: boolean;
   }
 }
 
-async function visionImagePayload(imagePath: string): Promise<{ base64: string; mimeType: string }> {
+async function visionImagePayload(imagePath: string, proxyName = "ai-vision-proxy.jpg"): Promise<{ base64: string; mimeType: string }> {
   // Vision models do not need the full render-resolution painting. A bounded,
   // high-quality proxy preserves normalized coordinates while greatly reducing
-  // local inference time and cloud upload size.
-  const proxyPath = path.join(path.dirname(imagePath), "ai-vision-proxy.jpg");
+  // local inference time and cloud upload size. Each image has its own proxy
+  // (an artist reel analyzes several in one project).
+  const proxyPath = path.join(path.dirname(imagePath), proxyName);
   try {
     const sourceStat = fs.statSync(imagePath);
     const proxyIsFresh = fs.existsSync(proxyPath) && fs.statSync(proxyPath).mtimeMs >= sourceStat.mtimeMs;
@@ -596,9 +598,13 @@ function publicProject(project: any): any {
   // The preview draws exactly the headline the export will burn.
   const narration = Number(project.audio_duration || project.requested_seconds || 0);
   result.shorts_preview = { headline: resolveHeadline(project, storyPassages(project, narration)) };
+  // The reel panel and preview need titles, images and region labels, not the paintings' analysis payloads.
+  result.reel = publicReel(project);
   // The preview draws saved indicators only while they match the current camera and voice.
   try { result.visual_layers_current = Boolean(project.visual_layers && currentVisualLayers(project, visualLayersDocument(project, projPath, result.shorts_preview.headline).inputs_sha256)); }
   catch { result.visual_layers_current = false; }
+  // A reel export draws no indicators, so neither does its preview.
+  if (isReelProject(project)) result.visual_layers_current = false;
   // Hard cuts in the preview land on the same music beats as in the export.
   result.music_beats = previewMusicBeats(project, projPath);
   if (project.music_analysis) result.music_analysis = { ...project.music_analysis, beats: undefined, beat_count: project.music_analysis.beats?.length || 0 };
@@ -1242,6 +1248,13 @@ registerStoryApi(app, { loadProject, saveProject, publicProject, projectDirector
 registerPresentationApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath });
 registerPublishApi(app, { loadProject, saveProject, projectDirectory: getProjectPath, runEngine: args => runLocalEngine(args) });
 registerVoiceLeadTrimApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath });
+registerArtistReelApi(app, { loadProject, saveProject, publicProject, projectDirectory: getProjectPath, upload: uploadHandler.single("file"),
+  allowedImageExtensions: ALLOWED_IMAGE_EXTENSIONS, validateImage: validateUploadedImage, research: collectResearch, now: utcNow, jobStage, cancelled,
+  analyzeArtwork: async (input, req) => {
+    const provider = normalizedProvider(req.body?.ai_provider || loadProject(req.params.project_id).ai_settings?.provider || "auto");
+    const { resultAnalysis, analysisAI } = await analyzeArtworkImage({ ...input, provider }, { geminiApiKey: req.geminiApiKey, groqApiKey: req.groqApiKey });
+    return { provider: analysisAI?.provider || "local-fallback", model: analysisAI?.model || "local-structured-fallback", result: resultAnalysis };
+  } });
 const visualLayerDeps = { loadProject, saveProject, publicProject, projectDirectory: getProjectPath, runEngine: (args: string[]) => runLocalEngine(args),
   engineAvailable: () => localEngineAvailable(), headline: (project: any) => resolveHeadline(project, storyPassages(project, Number(project.audio_duration) || 0)) };
 registerVisualLayersApi(app, visualLayerDeps);
@@ -1255,7 +1268,7 @@ const narrativeServices = registerNarrativeApi(app, { loadProject, saveProject, 
     provider: normalizedProvider(req.body?.ai_provider || loadProject(req.params.project_id).ai_settings?.provider || "auto"),
     customGeminiKey: req.geminiApiKey, customGroqKey: req.groqApiKey, openaiReasoningEffort: "low", openaiTask: "writing" }),
   finalizePackage: (project, raw) => ({ ...raw, metadata: applyTitleDirective(normalizePublishingCopy(raw.metadata), parseEditorialDirectives(project.manual_notes)),
-    visual_beats: enrichBeatsWithRegions(raw.visual_beats, project.analysis?.result?.regions || [], project.format) }),
+    visual_beats: enrichBeatsWithRegions(raw.visual_beats, [...(project.analysis?.result?.regions || []), ...(reelEvidence(project)?.regions || [])], project.format) }),
   recentEpisodes,
 });
 registerExperimentApi(app, { loadProject, projectDirectory: getProjectPath,
@@ -1718,16 +1731,7 @@ async function handleFileUpload(req: Request, res: Response, slot: "image" | "au
   let validatedAudioDuration: number | null = null;
   jobStage("Validating uploaded media");
   if (slot === "image") {
-    const header = Buffer.alloc(12);
-    const descriptor = fs.openSync(uploadedPath, "r");
-    try { fs.readSync(descriptor, header, 0, 12, 0); } finally { fs.closeSync(descriptor); }
-    const isImage = header.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
-      || header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-      || (header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP");
-    if (!isImage) throw inputError("The uploaded file is not a valid JPEG, PNG or WebP image.", 415);
-    const dimensions = await getImageDimensions(uploadedPath);
-    if (!dimensions || dimensions.width * dimensions.height > 100_000_000) throw inputError("Image cannot be decoded or exceeds the 100 megapixel limit.", 415);
-    await execFileAsync("ffmpeg", ["-v", "error", "-i", uploadedPath, "-frames:v", "1", "-f", "null", "-"], { timeout: 60000 });
+    await validateUploadedImage(uploadedPath);
   } else {
     const duration = await getAudioDuration(uploadedPath);
     if (!duration || duration <= 0) throw inputError("The audio cannot be decoded or has no measurable duration.", 415);
@@ -1771,6 +1775,21 @@ async function handleFileUpload(req: Request, res: Response, slot: "image" | "au
 
   saveProject(project);
   res.json(publicProject(project));
+}
+
+/** A JPEG, PNG or WebP that decodes and stays under 100 megapixels. */
+async function validateUploadedImage(uploadedPath: string): Promise<{ width: number; height: number }> {
+  const header = Buffer.alloc(12);
+  const descriptor = fs.openSync(uploadedPath, "r");
+  try { fs.readSync(descriptor, header, 0, 12, 0); } finally { fs.closeSync(descriptor); }
+  const isImage = header.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+    || header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    || (header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP");
+  if (!isImage) throw inputError("The uploaded file is not a valid JPEG, PNG or WebP image.", 415);
+  const dimensions = await getImageDimensions(uploadedPath);
+  if (!dimensions || dimensions.width * dimensions.height > 100_000_000) throw inputError("Image cannot be decoded or exceeds the 100 megapixel limit.", 415);
+  await execFileAsync("ffmpeg", ["-v", "error", "-i", uploadedPath, "-frames:v", "1", "-f", "null", "-"], { timeout: 60000 });
+  return dimensions;
 }
 
 // POST /api/projects/:project_id/image
@@ -1842,25 +1861,24 @@ app.post("/api/projects/:project_id/effects/segment", async (req, res, next) => 
 });
 
 // POST /api/projects/:project_id/research
-async function researchProject(projectId: string, options: any = {}, secrets: any = {}): Promise<any> {
-  try {
-    const project = loadProject(projectId);
-    if (!project.image_filename) {
-      throw inputError("Upload an image before research and analysis.", 400);
-    }
-
-    const research = await collectResearch(project.artist, project.artwork_title || "");
-    const imagePath = path.join(getProjectPath(projectId), project.image_filename);
-    const selectedProvider = normalizedProvider(options.ai_provider || project.ai_settings?.provider || "auto");
+/** The AI image analysis checked by the local engine: what research stores as
+ * `project.analysis`, and what an artist reel stores for each added painting
+ * (with `prefix` naming its analysis files). No visual observation is invented
+ * when no provider answers. */
+async function analyzeArtworkImage(input: { imagePath: string; artist: string; title: string; directory: string; prefix: string; provider: string; visionModel?: unknown },
+  secrets: any = {}): Promise<{ resultAnalysis: any; analysisAI: UnifiedAIResult | null }> {
+    const { imagePath, artist, title, directory, prefix } = input;
+    const selectedProvider = input.provider;
+    const options = { vision_model: input.visionModel };
 
     let resultAnalysis: any = null;
     let analysisAI: UnifiedAIResult | null = null;
 
     try {
-      const visionImage = await visionImagePayload(imagePath);
+      const visionImage = await visionImagePayload(imagePath, `${prefix}ai-vision-proxy.jpg`);
 
         const visionPrompt = `You are the visual-analysis agent in a careful art-video workflow.
-The user says the artist is ${project.artist}.${project.artwork_title ? ` The supplied artwork title is ${project.artwork_title}.` : ""}
+The user says the artist is ${artist}.${title ? ` The supplied artwork title is ${title}.` : ""}
 
 Inspect the image carefully and report specific visual elements concisely:
 1. Exact subjects, characters, objects, clothing and actions, described the way a viewer sees them (e.g., "a woman in a black dress turning from her chair", "an open book on a slanted stand", "a dog asleep under the table").
@@ -1905,9 +1923,8 @@ Return ONLY valid JSON with fields: visible_subjects (array of specific strings)
     if (!resultAnalysis) throw inputError("No AI provider returned a reliable image analysis. Check Settings and try again; no visual observations were invented.", 503);
 
     try {
-      const projDir = getProjectPath(projectId);
-      const semanticPath = path.join(projDir, "analysis-semantic.json");
-      const heatmapPath = path.join(projDir, "analysis-heatmap.jpg");
+      const semanticPath = path.join(directory, `${prefix}analysis-semantic.json`);
+      const heatmapPath = path.join(directory, `${prefix}analysis-heatmap.jpg`);
       fs.writeFileSync(semanticPath, JSON.stringify(resultAnalysis, null, 2), "utf-8");
       const localAnalysis = await runLocalEngine([
         "analyze-image",
@@ -1938,6 +1955,22 @@ Return ONLY valid JSON with fields: visible_subjects (array of specific strings)
     } catch (localEngineError: any) {
       resultAnalysis.local_engine_error = localEngineError?.message || String(localEngineError);
     }
+
+    return { resultAnalysis, analysisAI };
+}
+
+async function researchProject(projectId: string, options: any = {}, secrets: any = {}): Promise<any> {
+  try {
+    const project = loadProject(projectId);
+    if (!project.image_filename) {
+      throw inputError("Upload an image before research and analysis.", 400);
+    }
+
+    const research = await collectResearch(project.artist, project.artwork_title || "");
+    const imagePath = path.join(getProjectPath(projectId), project.image_filename);
+    const selectedProvider = normalizedProvider(options.ai_provider || project.ai_settings?.provider || "auto");
+    const { resultAnalysis, analysisAI } = await analyzeArtworkImage({ imagePath, artist: project.artist, title: project.artwork_title || "",
+      directory: getProjectPath(projectId), prefix: "", provider: selectedProvider, visionModel: options.vision_model }, secrets);
 
     project.research = research;
     project.analysis = {
@@ -2938,7 +2971,9 @@ async function generateCaptionsHelper(project: any, options: any = {}) {
         const focalPoints = project.analysis?.result?.focal_points || [];
         const creativeBeats = (project.creative_source_beats || project.package.visual_beats || [])
           .map((beat: any) => ({ ...beat }));
-        if (syncMode === "regenerate") {
+        // A reel's camera always follows its story (below): the AI region mapping knows only the first painting.
+        const reelCamera = isReelProject(project) && Array.isArray(project.package.story?.narrative_beats) && project.package.story.narrative_beats.length > 0;
+        if (syncMode === "regenerate" && !reelCamera) {
           try {
             const mappedBeats = await mapNarrationToRegions(
               alignment.cues || [], project.analysis?.result?.regions || [], alignedDuration,
@@ -2996,7 +3031,13 @@ async function generateCaptionsHelper(project: any, options: any = {}) {
         }
         // Regeneration already produced the camera the editor asked for (and
         // verified its spotlights against it); do not replace it afterwards.
-        if (usesNarrativeCamera(syncMode, project.package)) {
+        if (reelCamera) {
+          try {
+            project.package.visual_beats = alignReelCamera(project.package.story.narrative_beats, alignment.words || [], project, alignedDuration);
+            project.editorial_source_beats = project.package.visual_beats.map((beat: any) => ({ ...beat }));
+            project.editing_report = { ...preservedEditingReport(project.package.visual_beats, "hybrid"), planner: REEL_PLANNER };
+          } catch (error) { project.editing_warning = (error as Error).message; }
+        } else if (usesNarrativeCamera(syncMode, project.package)) {
           try {
             project.package.visual_beats = alignNarrativeCamera(project.package.story.narrative_beats, alignment.words || [], project.analysis?.result?.regions || [], alignedDuration, project.format, project.editing_settings?.camera_pacing,
               fullViewShare(project.analysis?.result?.image_dimensions, project.format));
@@ -3308,8 +3349,9 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
     const editSyncMode = String(options.edit_sync_mode || project.editing_settings?.sync_mode || "hybrid");
     const currentPlanner = String(project.editing_report?.planner || "");
     const directorPlanners = ["narration-camera-editor-v5", "global-semantic-editor-v5-local", "gemini-hybrid-editor-v4", "global-semantic-editor-v4-local"];
-    const managedPlanners = [...directorPlanners, "hybrid-voice-sync-v1", "preserved-creative-edit-v1", "manual-edit-v1", "evidence-narrative-word-alignment-v1"];
-    const shouldReplanEdit = editSyncMode === "regenerate" && (
+    const managedPlanners = [...directorPlanners, "hybrid-voice-sync-v1", "preserved-creative-edit-v1", "manual-edit-v1", "evidence-narrative-word-alignment-v1", REEL_PLANNER];
+    const reel = isReelProject(project);
+    const shouldReplanEdit = !reel && editSyncMode === "regenerate" && (
       Boolean(options.replan_edit)
       || !directorPlanners.includes(currentPlanner)
       || project.editing_settings?.quality !== editingQuality
@@ -3400,7 +3442,23 @@ async function renderProject(projectId: string, options: any = {}, secrets: any 
 
         const cameraFps = outputFps;
         let cameraInputPath = imagePath;
-        if (localEngineAvailable()) {
+        if (reel) {
+          // An artist reel: one camera segment per painting, joined into camera-source.mp4.
+          const issues = reelPlanIssues(project, finalBeats);
+          if (issues.length) throw inputError(`${issues[0]} Align the voice again so the camera follows the reel's story.`, 409);
+          if (scheduledEffects.length) throw inputError("Visual effects are not available in an artist reel. Remove them before exporting.", 409);
+          const visual = resolveVisual(project);
+          if (visual.indicators !== "off" || visual.split_screen !== "off" || visual.parallax === "experimental") {
+            layerWarning = "Indicators, split screens and depth parallax are not drawn in an artist reel.";
+          }
+          cameraQualityReport = await renderReelCamera(project, { directory: projDir, beats: finalBeats, duration, fps: cameraFps, width, height, ending,
+            wholeBackdrop: resolveShorts(project).whole_painting.backdrop }, { runEngine: args => runLocalEngine(args), jobStage, cancelled,
+            engineFfmpeg: process.env.ART_VIDEO_MEDIA_DIR ? path.join(process.env.ART_VIDEO_MEDIA_DIR, "ffmpeg.exe") : "ffmpeg",
+            execFile: (file, args, options) => execFileAsync(file, args, { maxBuffer: 16 * 1024 * 1024, ...(options || {}) }) as any });
+          cameraQualityReport.editorial = editorialPlan.report;
+          cameraInputPath = path.join(projDir, "camera-source.mp4");
+          if (burnOverlay) filterParts.push("[0:v]setpts=PTS-STARTPTS[vcat]");
+        } else if (localEngineAvailable()) {
           const cameraPlanPath = path.join(projDir, "camera-plan.json");
           const cameraSourcePath = path.join(projDir, "camera-source.mp4");
           // Indicators and split screens are planned (or reused) for the current camera and voice.

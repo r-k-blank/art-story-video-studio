@@ -171,6 +171,18 @@ Fără muzică sau fără un ritm sigur, nimic nu se schimbă. Muzica ambiental�
 
 **Parallax-ul 2.5D (experimental)** desparte ușor planurile apropiate de cele îndepărtate pe cadrele largi și liniștite. Folosește modelul **Depth Anything V2 Small** (licență Apache-2.0; variantele Base/Large, CC-BY-NC, nu se folosesc), exportul ONNX fixat pe o revizie exactă și verificat prin SHA-256. La prima folosire se descarcă aproximativ 27 MB în folderul de modele al aplicației, iar estimarea rulează pe CPU. Deplasarea este de cel mult 1,5% din lățime. Un cadru la care marginile de adâncime ar rupe imaginea revine automat la mișcarea normală. Parallax-ul **modifică ușor geometria tabloului**, apare doar în export, nu și în previzualizare, iar raportul camerei arată cadrele aplicate, cele omise și timpul suplimentar de randare. DepthFlow (AGPL-3.0) nu este folosit.
 
+## Artist reel: mai multe picturi ale aceluiași artist într-un Short
+
+Panoul **Artist reel** (sub analiza imaginii, în pasul 2) adaugă până la trei picturi ale aceluiași artist la imaginea proiectului. Imaginea proiectului este pictura 1 și deschide clipul. Fiecare pictură adăugată primește titlu, an opțional și confirmarea drepturilor. Este analizată exact ca imaginea principală: analiza AI a imaginii plus verificarea locală a regiunilor. Studio caută și articolul Wikipedia al picturii și îl adaugă la surse. Dacă nu-l găsește, adaugi tu o sursă în panoul de dovezi.
+
+Alege ca imagine a proiectului pictura cu cel mai puternic început, nu neapărat cea mai cunoscută: privitorul decide în primele secunde dacă rămâne. Povestea poate reveni la o pictură deja arătată. Exemplu: *The Vegetable Gardener* (bolul) ca imagine a proiectului și aceeași pictură rotită cu 180° ca pictura 2 (fața), care apare imediat după bol și din nou la final.
+
+Adaugă picturile **înainte** de brief și scenariu: adăugarea sau ștergerea unei picturi retrage scenariul curent (rămâne în istoric). Fluxul de poveste primește apoi toate picturile, cu regiunile lor (`p2:region-3` pentru pictura 2) și observațiile numite după pictură („In Summer: …”). Validatorul cere ca povestea să deschidă pe pictura 1 și să arate fiecare pictură, iar promptul cere o singură poveste despre artist, nu o listă de tablouri.
+
+După alinierea vocii, camera narativă obișnuită se planifică separat pentru fiecare pictură, în regiunile și timpul ei. La schimbarea picturii apare o tăietură, nu o deplasare. Tabloul întreg din presetul Shorts apare pe ultima pictură. La export, fiecare pictură se randează separat cu același motor de cameră, iar segmentele se lipesc fără re-encodare. Finalul cu revenire la început este format din primele cadre redate invers, ca bucla să se închidă pe primul cadru. Previzualizarea schimbă pictura pe același cadru ca exportul. Copertele se fac din pictura 1.
+
+Limite: indicatorii, ecranul împărțit, parallax-ul și efectele vizuale nu se desenează într-un reel (exportul o spune; efectele vizuale trebuie scoase). Seriile nu se fac dintr-un reel. Un plan de cameră care pune regiunile picturii 1 pe altă pictură este refuzat la export, cu cererea de a alinia din nou vocea.
+
 ## Formate de canal, serii și variante de hook
 
 Panoul **Formats, series and variants** din spațiul de lucru grupează trei unelte. Niciuna nu aprobă și nu publică nimic.

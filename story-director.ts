@@ -19,6 +19,7 @@ import { normalizeHashtags, normalizePublishingCopy, publishingInstructions, pub
 import { clipToSentence } from "./research-sources.js";
 import { formatAvailability, formatBlock, formatIssues, resolveFormat } from "./channel-formats.js";
 import { episodeBlock, episodeIssues } from "./story-series.js";
+import { findReelRegion, isReelProject, reelBlock, reelHookIssues, reelStoryIssues, splitReelRegionId } from "./artist-reel.js";
 
 const string = (max: number) => ({ type: "string", minLength: 1, maxLength: max });
 const list = (items: any, minItems: number, maxItems: number) => ({ type: "array", items, minItems, maxItems });
@@ -121,6 +122,7 @@ export function briefIssues(value: any, pack: EvidencePack, options: { strict?: 
     const canonical = String(h.text).trim().toLowerCase(); if (texts.has(canonical)) issues.push("Hooks must differ."); texts.add(canonical);
     const region = pack.regions.find(r => r.region_id === h.opening_region_id && r.box);
     if (!region) issues.push(`opening_region_id must match one supplied visible region: ${pack.regions.filter(r => r.box).map(r => r.region_id).join(", ")}.`);
+    issues.push(...reelHookIssues(h.opening_region_id, pack.reel));
     for (const [field, refs] of [["claim_ids", h.claim_ids], ["payoff_claim_ids", h.payoff_claim_ids]] as const) {
       if (!Array.isArray(refs) || refs.length < 1 || refs.length > 6 || refs.some(id => !claims.some(c => c.claim_id === id))) {
         issues.push(`${field} must contain 1–6 exact usable evidence IDs from: ${claims.map(c => c.claim_id).join(", ")}.`);
@@ -180,6 +182,7 @@ export function narrativeIssues(value: any, pack: EvidencePack, hook: any, secon
     issues.push(...sourceQuoteIssues(b.source_refs, pack));
   }
   if (value.script.slice(offset).trim()) issues.push("Do not leave unreferenced narration after the final beat.");
+  issues.push(...reelStoryIssues(beats, pack.reel));
   // The turn and the answer must make sense to a viewer who has never heard of the people in them.
   for (const b of beats.filter((item: any) => ["turn", "payoff"].includes(item?.role) && typeof item?.excerpt === "string")) {
     for (const name of unintroducedNames(value.script, b.excerpt, { artist: options.artist, title: options.title })) {
@@ -211,7 +214,7 @@ export function selectStoryHook(project: any, hookId: string): void {
 }
 export function storyContext(pack: EvidencePack) {
   const sources = new Map(pack.sources.map(source => [source.source_id, source]));
-  return { evidence_version: pack.version, identity_labels_unverified: pack.identity,
+  return { evidence_version: pack.version, identity_labels_unverified: pack.identity, ...(pack.reel ? { reel_paintings: pack.reel.paintings } : {}),
     regions: pack.regions.filter(region => region.box).map(region => ({ id: region.region_id, label: region.label, box: region.box })),
     claims: usableClaims(pack).map(c => ({ id: c.claim_id, kind: c.kind, state: c.state, text: c.text,
       region_ids: c.region_ids, support: c.source_refs.map(reference => ({
@@ -248,7 +251,7 @@ HOOK FAMILIES (use three different ones)
 
 ${HOOK_CRAFT}
 Never use production words (hook, reward, payoff, beat, region) or region IDs in spoken text; put the first frame only in opening_region_id.
-
+${reelBlock(pack.reel, project?.artist)}
 ${EVIDENCE_RULES}
 
 FIELDS
@@ -276,7 +279,7 @@ STRUCTURE: one story with a question, a turn and an answer — not a list of obs
 
 SPOKEN STYLE
 ${SPOKEN_STYLE}
-
+${reelBlock(pack.reel, project?.artist)}
 ${EVIDENCE_RULES}
 
 BEATS
@@ -438,8 +441,9 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
     let cursor = 0; const total = narrative.script.split(/\s+/).length;
     const beats = narrative.beats.map((b: any, i: number) => {
       const start = cursor / total * seconds; cursor += b.excerpt.split(/\s+/).length;
-      const region = project.analysis.result.regions.find(r => r.id === b.region_id);
+      const region = findReelRegion(project, b.region_id);
       return { start_seconds: start, end_seconds: i === narrative.beats.length - 1 ? seconds : cursor / total * seconds,
+        ...(isReelProject(project) ? { painting_id: splitReelRegionId(b.region_id).painting_id } : {}),
         focus_label: region?.label || b.region_id, region_id: b.region_id, x: region?.anchor_x ?? .5, y: region?.anchor_y ?? .5,
         zoom: 1.8, edit_instruction: i === 0 ? "slow_push" : b.role === "payoff" ? "hold" : "smooth_focus", narration_excerpt: b.excerpt,
         narrative_role: b.role, evidence_claim_ids: b.claim_ids };

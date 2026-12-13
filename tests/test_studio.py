@@ -1395,6 +1395,91 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((folder / "final.mp4").read_bytes()).hexdigest(), previous)
         self.assertEqual(list(folder.glob("render-*.mp4")), [])
 
+    def reel_upload(self, route, image_bytes, fields):
+        boundary = "studio-reel-upload"
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode() for name, value in fields.items()]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="painting.png"\r\nContent-Type: image/png\r\n\r\n'.encode() + image_bytes + b'\r\n')
+        request = urllib.request.Request(self.base + route + "/reel/paintings", b"".join(parts) + f'--{boundary}--\r\n'.encode(), method="POST",
+                                         headers={"X-Studio-Token": self.token, "Content-Type": "multipart/form-data; boundary=" + boundary})
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def test_artist_reel_adds_a_painting_and_exports_each_painting_with_its_own_camera(self):
+        project, folder, route = self.project(duration=3)
+        second = Image.new("RGB", (480, 640), (30, 150, 60))
+        second.paste((150, 40, 160), (120, 160, 360, 480))
+        import io as _io
+        buffer = _io.BytesIO(); second.save(buffer, format="PNG")
+        try:
+            self.assertEqual(self.call('/api/settings', {'openai': 'sk-proj-vision-test-only', 'openai_model': 'gpt-6-luna'}, 'PUT')[0], 200)
+            MockOllama.openai_queue = [self.ai_stream(self.vision_response())]
+            status, analyzed = self.call(route + '/research?ai_provider=openai', {}, 'POST')
+            self.assertEqual(status, 200, analyzed)
+            self.assertEqual(analyzed['reel'], {'limit': 4, 'main': {'id': 'p1', 'title': 'Synthetic artwork', 'region_count': len(analyzed['analysis']['result']['regions'])}, 'paintings': []})
+            main_proxy = (folder / 'ai-vision-proxy.jpg').read_bytes()
+            status, refused = self.reel_upload(route, buffer.getvalue(), {"title": "Second painting", "year": "1566"})
+            self.assertEqual(status, 400, refused)
+            self.assertIn('Confirm that you may use this image', refused['detail'])
+            MockOllama.openai_queue = [self.ai_stream(self.vision_response())]
+            status, result = self.reel_upload(route, buffer.getvalue(), {"title": "Second painting", "year": "1566", "rights_confirmed": "true", "ai_provider": "openai"})
+            self.assertEqual(status, 200, result)
+            painting = result['reel']['paintings'][0]
+            self.assertEqual((painting['id'], painting['title'], painting['year'], painting['provider']), ('p2', 'Second painting', '1566', 'openai'))
+            self.assertTrue(painting['regions'] and all(region['id'].startswith('p2:') for region in painting['regions']))
+            self.assertNotIn('paintings', json.dumps(result['reel']['main']))
+            self.assertNotIn('visible_subjects', json.dumps(result['reel']))
+            self.assertIsNone(result['package'])
+            self.assertEqual(result['package_history'][-1]['package']['script'], project['package']['script'])
+            stored = json.loads((folder / 'project.json').read_text(encoding='utf8'))['reel']['paintings'][0]
+            self.assertRegex(stored['image_filename'], r'^reel-p2-[a-f0-9]{16}\.png$')
+            # Each image keeps its own vision proxy; the main painting's is untouched.
+            self.assertEqual((folder / 'ai-vision-proxy.jpg').read_bytes(), main_proxy)
+            self.assertTrue((folder / 'reel-p2-ai-vision-proxy.jpg').exists() and (folder / 'reel-p2-analysis-semantic.json').exists())
+            status, image = self.call(painting['image_url'].split('?')[0])
+            self.assertEqual((status, image), (200, (folder / stored['image_filename']).read_bytes()))
+
+            # A camera that shows both paintings, each framed on its own regions.
+            main_region = next(region for region in analyzed['analysis']['result']['regions'] if region['id'] != 'region-overview')
+            beats = [{'start_seconds': 0, 'end_seconds': 1.5, 'region_id': main_region['id'], 'x': main_region['anchor_x'], 'y': main_region['anchor_y'], 'zoom': 1.3, 'edit_instruction': 'slow_push'},
+                     {'start_seconds': 1.5, 'end_seconds': 3, 'region_id': painting['regions'][0]['id'], 'painting_id': 'p2', 'x': .5, 'y': .5, 'zoom': 1.2,
+                      'edit_instruction': 'slow_push', 'transition': 'hard_cut', 'painting_cut': True}]
+            saved = json.loads((folder / 'project.json').read_text(encoding='utf8'))
+            saved.update(package={**project['package'], 'visual_beats': beats}, editing_report={'planner': 'artist-reel-word-alignment-v1'}, editing_settings={'sync_mode': 'hybrid'})
+            (folder / 'project.json').write_text(json.dumps(saved), encoding='utf8')
+            status, rendered = self.call(route + '/render', {'add_outro': False, 'render_profile': 'preview', 'fps': 30, 'burn_captions': False}, 'POST')
+            self.assertEqual(status, 200, rendered)
+            qa = rendered['render']['camera_quality']
+            self.assertEqual((qa['engine'], qa['quality_passed'], qa['frames']), ('artist-reel-v1', True, 90))
+            self.assertEqual([(segment['painting_id'], segment['frames']) for segment in qa['segments']], [('p1', 45), ('p2', 45)])
+            self.assertEqual(json.loads((folder / 'camera-plan.json').read_text(encoding='utf8'))['beats'][0]['region_id'], main_region['id'])
+            # The second half of the video shows the green painting, the first half the blue one.
+            def colour(seconds):
+                pixel = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(seconds), '-i', str(folder / 'final.mp4'), '-frames:v', '1', '-vf', 'crop=8:8:0:0,scale=1:1',
+                                        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True).stdout
+                return tuple(pixel[:3])
+            early, late = colour(.5), colour(2.5)
+            self.assertGreater(early[2], early[1], early)
+            self.assertGreater(late[1], late[2], late)
+
+            # A plan that frames painting 2 with a region of painting 1 is refused.
+            saved['package']['visual_beats'][1]['region_id'] = main_region['id']
+            saved['render'] = rendered['render']
+            (folder / 'project.json').write_text(json.dumps(saved), encoding='utf8')
+            status, wrong = self.call(route + '/render', {'add_outro': False, 'render_profile': 'preview', 'fps': 30, 'burn_captions': False}, 'POST')
+            self.assertEqual(status, 409, wrong)
+            self.assertIn('is not a region of Second painting', wrong['detail'])
+
+            status, removed = self.call(route + '/reel/paintings/p2', None, 'DELETE')
+            self.assertEqual(status, 200, removed)
+            self.assertEqual(removed['reel']['paintings'], [])
+            self.assertFalse(any(name.name.startswith('reel-p2-') for name in folder.iterdir()))
+        finally:
+            MockOllama.openai_queue = []
+            self.call('/api/settings', {'openai': ''}, 'PUT')
+
     def test_invalid_upload_preserves_image(self):
         _, folder, route = self.project()
         previous = (folder / "image.png").read_bytes()

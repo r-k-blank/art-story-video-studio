@@ -2,6 +2,14 @@ let captionLayout;
 const captionLayoutReady = import('/static/caption-layout.js').then((module) => { captionLayout = module; });
 let visualLayers, beatSync;
 import('/static/beat-sync.js').then((module) => { beatSync = module; });
+// Artist reels: the preview cuts between paintings on the frames the export does.
+let reelSegmentsModule;
+import('/static/reel-segments.js').then((module) => { reelSegmentsModule = module; if (state.project) drawCanvasPreviewFrame(state.previewTime); });
+let artistReelPanel;
+import('/static/artist-reel.js').then(({ mountArtistReel }) => {
+  artistReelPanel = mountArtistReel($('#artist-reel-host'), { api, getProject: () => state.project, runBusy: withBusy, onSaved: setProject });
+  artistReelPanel.refresh();
+});
 import('/static/visual-layers.js').then((module) => { visualLayers = module; if (state.project) drawCanvasPreviewFrame(state.previewTime); });
 let visualEffects;
 let experimentsPanel;
@@ -60,7 +68,7 @@ import('/static/publish-pack.js').then(({ mountPublishPack }) => {
   publishPackPanel.refresh();
 });
 const visualEffectsReady = import('/static/visual-effects.js').then((module) => { visualEffects = module; });
-const state = { project: null, activeBeatIndex: 0, previewPlaying: false, previewTime: 0, animFrameId: null, musicLibrary: [], previewImage: null, previewImageUrl: '', effectMasks: new Map(), effectAlphaMasks: new Map(), maskEditMode: null, activeEffectRow: null, selectionBoxMode: false, selectionDrag: null };
+const state = { project: null, activeBeatIndex: 0, previewPlaying: false, previewTime: 0, animFrameId: null, musicLibrary: [], previewImage: null, previewImageUrl: '', reelImages: new Map(), effectMasks: new Map(), effectAlphaMasks: new Map(), maskEditMode: null, activeEffectRow: null, selectionBoxMode: false, selectionDrag: null };
 const localVoice = { projectId: null, epoch: 0, controller: null, timer: null, plan: null, operation: null, takes: [], selectedTake: null, heard: new Set(), preparing: new Set(), busy: false, message: '', scriptHash: '', pollStarted: 0 };
 const $ = (selector, root = document) => root.querySelector(selector);
 const renderControlIds = ['caption-position', 'caption-size', 'caption-style', 'burn-captions', 'use-music', 'editing-quality', 'edit-sync-mode', 'render-profile', 'render-fps'];
@@ -186,7 +194,7 @@ async function api(url, options = {}) {
   const projectMatch = /^\/api\/projects\/([a-f0-9]{32})(?:\/|$)/.exec(url);
   const requestProject = projectMatch?.[1];
   if (mutation && requestProject && requestProject === state.project?.id && !url.endsWith('/cancel')) options.headers.set('If-Match', String(state.project.revision || 0));
-  if (mutation && requestProject && requestProject === state.project?.id && /\/(research|package|story\/brief|story\/script|workflows)$/.test(url.split('?')[0]) && options.method === 'POST' && (drafts.dirty.has('settings') || drafts.dirty.has('sources'))) throw new Error('Save the project settings and research sources before generating new content.');
+  if (mutation && requestProject && requestProject === state.project?.id && /\/(research|package|story\/brief|story\/script|workflows|reel\/paintings)$/.test(url.split('?')[0]) && options.method === 'POST' && (drafts.dirty.has('settings') || drafts.dirty.has('sources'))) throw new Error('Save the project settings and research sources before generating new content.');
   const part = url.endsWith('/research-sources') ? 'sources' : url.endsWith('/metadata') ? 'metadata' : url.endsWith('/package') ? 'package' : url.endsWith('/captions') ? 'captions' : /^\/api\/projects\/[a-f0-9]{32}$/.test(url) ? 'settings' : null;
   const version = part ? drafts.versions[part] || 0 : 0;
   const metadataVersion = drafts.versions.metadata || 0;
@@ -197,7 +205,7 @@ async function api(url, options = {}) {
     if (body?.revision) state.project.revision = body.revision;
     if (part) drafts.saved(part, version);
     if (part === 'package') drafts.saved('metadata', metadataVersion);
-    if (['research', 'image', 'research-sources'].includes(url.split('/').pop())) {
+    if (['research', 'image', 'research-sources'].includes(url.split('/').pop()) || /\/reel\/paintings(?:\/p[2-4])?$/.test(url.split('?')[0])) {
       drafts.flush();
       for (const name of ['package', 'metadata', 'captions', ...(url.endsWith('/image') ? ['sources'] : [])]) drafts.saved(name, drafts.versions[name] || 0);
     }
@@ -683,7 +691,7 @@ function resetToNewProject() {
   drafts.beforeReplace();
   drafts.id = null; drafts.dirty.clear();
   state.project = null;
-  workflowsPanel?.refresh(); experimentsPanel?.refresh(); presentationPanel?.refresh(); shortsReadinessPanel?.refresh(); publishPackPanel?.refresh(); voiceLeadTrimPanel?.refresh(); visualLayersPanel?.refresh(); storyToolsPanel?.refresh();
+  workflowsPanel?.refresh(); experimentsPanel?.refresh(); presentationPanel?.refresh(); shortsReadinessPanel?.refresh(); publishPackPanel?.refresh(); voiceLeadTrimPanel?.refresh(); visualLayersPanel?.refresh(); storyToolsPanel?.refresh(); artistReelPanel?.refresh();
   localStorage.removeItem('art-story-video-project-id');
 
   const form = $('#project-form');
@@ -834,6 +842,7 @@ function setProject(project, preserveScroll = true) {
   voiceLeadTrimPanel?.refresh();
   visualLayersPanel?.refresh();
   storyToolsPanel?.refresh();
+  artistReelPanel?.refresh();
 
   if (preserveScroll && currentScrollTop > 0) {
     requestAnimationFrame(() => {
@@ -2174,6 +2183,20 @@ function applySpotlightPreview(ctx, canvas, img, crop, timeSec) {
   paintSelectiveColor(ctx, canvas, crop, layers);
 }
 
+/** The image of another painting of the reel, or null while it loads (the preview redraws when it arrives). */
+function reelPreviewImage(paintingId) {
+  const painting = (state.project?.reel?.paintings || []).find((item) => item.id === paintingId);
+  if (!painting?.image_url) return null;
+  let image = state.reelImages.get(painting.image_url);
+  if (!image) {
+    image = new Image();
+    image.onload = () => drawCanvasPreviewFrame(state.previewTime);
+    image.src = painting.image_url;
+    state.reelImages.set(painting.image_url, image);
+  }
+  return image.complete && image.naturalWidth ? image : null;
+}
+
 function drawCanvasPreviewFrame(timeSec = 0) {
   const canvas = $('#camera-canvas');
   if (!canvas || !state.project?.files?.image) return;
@@ -2190,7 +2213,7 @@ function drawCanvasPreviewFrame(timeSec = 0) {
     loadingImage.src = imageUrl;
     return;
   }
-  const img = state.previewImage;
+  let img = state.previewImage;
   if (!img.complete || !img.naturalWidth) return;
 
     const isVertical = state.project.format === 'vertical';
@@ -2208,10 +2231,21 @@ function drawCanvasPreviewFrame(timeSec = 0) {
     // With beat-aware music the export moves hard cuts onto the beat; show the same cuts.
     if (beatSync && state.project.music_beats && $('#use-music')?.checked !== false) beats = beatSync.snapCutsToBeats(beats, state.project.music_beats, state.project.captions?.words || []).beats;
 
-    const wholeZoom = beats.some((beat) => beat.framing === 'whole') ? containCameraZoom(img.naturalWidth, img.naturalHeight, canvas.width, canvas.height) : 1;
-    const cameraPose = renderedCameraPoseAt(beats, timeSec || 0, totalDuration, $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60), wholeZoom,
+    const previewFps = $('#render-profile')?.value === 'preview' ? 30 : Number($('#render-fps')?.value || 60);
+    // A reel shows one painting per segment, each with its own camera in its own time.
+    let poseBeats = beats, poseTime = timeSec || 0, poseDuration = totalDuration, beatOffset = 0;
+    if (reelSegmentsModule?.isReelPlan(beats)) {
+      const segment = reelSegmentsModule.reelSegmentAt(reelSegmentsModule.reelSegments(beats, totalDuration, previewFps), poseTime);
+      if (segment) {
+        const shown = segment.painting_id === reelSegmentsModule.REEL_MAIN_PAINTING ? img : reelPreviewImage(segment.painting_id);
+        if (!shown) return;
+        img = shown; poseBeats = segment.beats; poseTime = Math.max(0, Math.min(segment.duration, poseTime - segment.start)); poseDuration = segment.duration; beatOffset = segment.first_beat;
+      }
+    }
+    const wholeZoom = poseBeats.some((beat) => beat.framing === 'whole') ? containCameraZoom(img.naturalWidth, img.naturalHeight, canvas.width, canvas.height) : 1;
+    const cameraPose = renderedCameraPoseAt(poseBeats, poseTime, poseDuration, previewFps, wholeZoom,
       [img.naturalWidth, img.naturalHeight, canvas.width, canvas.height]);
-    const i = cameraPose.activeIndex;
+    const i = cameraPose.activeIndex + beatOffset;
     const z = cameraPose.zoom;
     const cx = cameraPose.x;
     const cy = cameraPose.y;

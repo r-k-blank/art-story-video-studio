@@ -58,7 +58,9 @@ export function copySnapshotAssets(source: string, target: string, project: any,
   const sourceRoot = fs.realpathSync(source), targetRoot = fs.realpathSync(target);
   if (!fs.statSync(sourceRoot).isDirectory() || !fs.statSync(targetRoot).isDirectory() || sourceRoot === targetRoot) throw inputError("Snapshot asset directories are invalid.", 409);
   const names = new Set([project.image_filename, project.audio_filename, project.music_filename,
-    ...(project.package?.visual_effects || []).map(e => e.mask_filename), ...extra].filter(Boolean));
+    ...(project.package?.visual_effects || []).map(e => e.mask_filename),
+    // An artist reel renders its other paintings too.
+    ...(Array.isArray(project.reel?.paintings) ? project.reel.paintings.map((painting: any) => painting?.image_filename) : []), ...extra].filter(Boolean));
   let bytes = 0;
   for (const name of names) {
     if (typeof name !== "string" || path.basename(name) !== name) throw inputError("A snapshot asset has an invalid name.", 409);

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { inputError } from "./studio-core.js";
+import { reelEvidence } from "./artist-reel.js";
 import { evidenceLimits, type EvidencePack, type EvidenceSource, type EvidenceClaim, type EvidenceClaimInput,
   type StoredEvidenceClaim, type ClaimKind, type ClaimState } from "./story-schemas.js";
 
@@ -84,10 +85,12 @@ export function buildEvidencePack(project: any, image: EvidenceImageContext = {}
   const analysis = object(project.analysis?.result) ? project.analysis.result : {};
   const image_available = image.available ?? Boolean(project.image_filename);
   const image_version = stableEvidenceHash({ filename: project.image_filename || null, sha256: image.sha256 || null, dimensions: analysis.image_dimensions || null, available: image_available });
-  const analysis_version = stableEvidenceHash(analysis);
+  // An artist reel adds its other paintings; a single-painting pack keeps exactly its earlier versions.
+  const reel = reelEvidence(project);
+  const analysis_version = stableEvidenceHash(reel ? { analysis, reel: reel.version } : analysis);
   const sources = sourcesOf(project, warnings);
   const seenRegions = new Set<string>();
-  const regions = (Array.isArray(analysis.regions) ? analysis.regions : []).slice(0, 100).flatMap((raw: any) => {
+  const regions = [...(Array.isArray(analysis.regions) ? analysis.regions : []).slice(0, 100), ...(reel?.regions || [])].flatMap((raw: any) => {
     if (!object(raw) || !text(raw.id, 100) || !idPattern.test(raw.id) || seenRegions.has(raw.id) || !text(raw.label, 300)) return [];
     seenRegions.add(raw.id);
     const coordinates = [raw.x, raw.y, raw.width, raw.height];
@@ -110,7 +113,9 @@ export function buildEvidencePack(project: any, image: EvidenceImageContext = {}
   const visualText = [...(Array.isArray(analysis.visible_subjects) ? analysis.visible_subjects : []),
     ...(Array.isArray(analysis.notable_details) ? analysis.notable_details : []), analysis.composition, analysis.palette_and_light,
     ...(Array.isArray(analysis.style_observations) ? analysis.style_observations : [])].filter(value => text(value, evidenceLimits.claimCharacters));
-  const observations: EvidenceClaim[] = [...new Set<string>(visualText)].slice(0, evidenceLimits.observations).map(value => assess({
+  const reelObservations = (reel?.observations || []).slice(0, evidenceLimits.observations / 2);
+  const observed = [...[...new Set<string>(visualText)].slice(0, evidenceLimits.observations - reelObservations.length), ...reelObservations];
+  const observations: EvidenceClaim[] = observed.slice(0, evidenceLimits.observations).map(value => assess({
     claim_id: `visual-${stableEvidenceHash([analysis_version, value]).slice(0, 24)}`, kind: "observation", text: value,
     region_ids: [], source_refs: [], editor_verified: false, image_version, analysis_version,
   }, base, "visual_analysis"));
@@ -128,7 +133,7 @@ export function buildEvidencePack(project: any, image: EvidenceImageContext = {}
     identity: { artist_label: typeof project.artist === "string" && project.artist ? project.artist : null,
       artwork_title_label: typeof project.artwork_title === "string" && project.artwork_title ? project.artwork_title : null,
       verified: false as const, note: "Project labels identify this editing project; the evidence pack does not authenticate authorship or title." },
-    sources, regions, claims, observations, questions_to_verify, warnings,
+    sources, regions, claims, observations, questions_to_verify, warnings, reel: reel?.summary,
     counts: { supported_facts: claims.filter(claim => claim.kind === "fact" && claim.state === "supported").length,
       reviewed_observations: claims.filter(claim => claim.kind === "observation" && claim.state === "reviewed").length,
       interpretations: claims.filter(claim => claim.kind === "interpretation").length,

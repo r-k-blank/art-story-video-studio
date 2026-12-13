@@ -112,6 +112,7 @@ export function registerSeriesApi(app: Express, deps: Dependencies) {
     if (!Number.isInteger(count) || count < SERIES_LIMITS.minEpisodes || count > SERIES_LIMITS.maxEpisodes) throw inputError("Plan two to four episodes.");
     const initial = deps.loadProject(req.params.project_id);
     if (initial.series?.parent_id) throw inputError("Plan a series from the original painting project, not from an episode.", 409);
+    if (Array.isArray(initial.reel?.paintings) && initial.reel.paintings.length) throw inputError("An artist reel is one clip about several paintings; plan a series from a single-painting project.", 409);
     const pack = await deps.evidencePack(initial);
     if (!pack.regions.filter(region => region.box).length || usableClaims(pack).length < 4) throw inputError("A series needs an analyzed artwork and at least four usable observations or claims.", 409);
     const response = await deps.generate({ schema: seriesSchemaFor(pack), validator: (v: any) => seriesIssues(v, pack, count).length === 0,

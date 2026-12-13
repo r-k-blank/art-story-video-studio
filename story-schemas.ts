@@ -25,4 +25,6 @@ export type EvidencePack = {
   /** What the editor's directives point at (their hook, Include: items): the source passages that mention
    * them stay quotable past the extract budget. Not part of `version`, so editing the notes never stales a brief. */
   focus?: string[];
+  /** An artist reel's paintings in order (painting 1 is the project's own image); absent for one painting. */
+  reel?: { paintings: { id: string; title: string; year: string | null }[] };
 };

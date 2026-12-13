@@ -36,7 +36,8 @@ export async function imageContext(project: any, directory: string): Promise<Ima
     return { available: false, sha256: null };
   }
 }
-const contextVersion = (project: any) => stableEvidenceHash({ image_filename: project.image_filename || null, analysis: project.analysis || null, research: project.research || null });
+const contextVersion = (project: any) => stableEvidenceHash({ image_filename: project.image_filename || null, analysis: project.analysis || null, research: project.research || null,
+  reel: project.reel || undefined });
 
 export function registerStoryApi(app: Express, dependencies: Dependencies): void {
   app.get("/api/projects/:project_id/evidence", async (req, res, next) => {
