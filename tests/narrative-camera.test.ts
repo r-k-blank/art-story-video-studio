@@ -126,6 +126,52 @@ test("a small detail opens out to the subject the words name when its close view
   assert.ok(boxShareInside(regions[4], view) >= .5, "Goliath's face is in the frame");
 });
 
+test("the camera leaves for a named subject when the clause naming it begins, not when the piece does", () => {
+  // Found with Washington Crossing the Delaware (11 December 2026): the camera crossed Washington's
+  // boots on "a man of African descent" on its way to "a farmer with a bandaged head".
+  const scene = [
+    { id: "region-overview", label: "Full composition", keywords: ["painting", "composition"], kind: "composition", x: 0, y: 0, width: 1, height: 1, anchor_x: .5, anchor_y: .5, safe_zoom_vertical: 1, recommended_zoom_vertical: 1 },
+    { id: "rowers", label: "Rowers in a Scottish bonnet and a dark hat", keywords: ["bonnet", "rowers", "oar"], kind: "figure",
+      x: .1499, y: .519886, width: .11992, height: .139849, anchor_x: .205, anchor_y: .58, safe_zoom_vertical: 2.636, recommended_zoom_vertical: 2.1 },
+    { id: "farmer", label: "Farmer with a bandaged head", keywords: ["bandaged", "farmer", "hat"], kind: "figure",
+      x: .714857, y: .489992, width: .069953, height: .08994, anchor_x: .75, anchor_y: .54, safe_zoom_vertical: 3.2, recommended_zoom_vertical: 2.35 },
+  ];
+  const fullView = fullViewShare({ width: 6004, height: 3847 }, "vertical")!;
+  // The voice's real word times, 14.42 s earlier: the passage's second piece opens on "a man".
+  const spoken: [string, number, number][] = [["Look", .2, .5], ["at", .6, .9], ["the", 1, 1.3], ["boat.", 1.4, 1.7],
+    ["The", 16.42, 16.52], ["rowers", 16.52, 16.8], ["stand", 16.8, 17.1], ["for", 17.1, 17.3], ["all", 17.3, 17.58], ["the", 17.58, 17.7],
+    ["colonies:", 17.7, 18.06], ["one", 18.52, 18.72], ["in", 18.72, 18.84], ["a", 18.84, 18.96], ["Scottish", 18.96, 19.18], ["bonnet,", 19.18, 19.72],
+    ["a", 19.96, 20.06], ["man", 20.06, 20.22], ["of", 20.22, 20.34], ["African", 20.34, 20.7], ["descent,", 20.7, 21.04], ["a", 21.38, 21.5],
+    ["farmer", 21.5, 21.78], ["with", 21.78, 22], ["a", 22, 22.16], ["bandaged", 22.16, 22.52], ["head.", 22.52, 22.78],
+    ["They", 23.16, 23.4], ["row", 23.5, 23.8], ["together.", 23.9, 24.5]];
+  const leutze = {
+    beats: [{ role: "hook", region_id: "rowers", excerpt: "Look at the boat." },
+      { role: "detail", region_id: "rowers", excerpt: "The rowers stand for all the colonies: one in a Scottish bonnet, a man of African descent, a farmer with a bandaged head." },
+      { role: "payoff", region_id: "rowers", excerpt: "They row together." }].map(beat => ({ ...beat, claim_ids: ["claim-1"] })),
+    words: spoken.map(([word, start, end]) => ({ word, start: start > 2 ? Math.round((start - 14.42) * 100) / 100 : start, end: end > 2 ? Math.round((end - 14.42) * 100) / 100 : end })),
+    duration: 10.6,
+  };
+  const shots = alignNarrativeCamera(leutze.beats, leutze.words, scene, leutze.duration, "vertical", "detailed", fullView);
+  const travel = shots.findIndex(shot => shot.subject_source === "spoken words");
+  assert.ok(travel > 0, "the farmer is reached");
+  assert.equal(shots[travel].region_id, "farmer"); assert.equal(shots[travel].from_region_id, "rowers");
+  assert.equal(shots[travel].narration_excerpt, "a farmer with a bandaged head.");
+  const farmer = leutze.words.findIndex((word, index) => word.word === "farmer" && leutze.words[index - 1].word === "a");
+  assert.equal(shots[travel].start_seconds, leutze.words[farmer - 1].start, "the journey starts on 'a farmer'");
+  assert.equal(shots[travel - 1].region_id, "rowers"); assert.match(shots[travel - 1].narration_excerpt, /African descent,$/);
+  assert.ok(shots[travel - 1].end_seconds - shots[travel - 1].start_seconds >= 1.2 && shots[travel].transition === "continuous");
+  assert.ok(shots.every((shot, index) => !index || shot.start_seconds === shots[index - 1].end_seconds));
+  // When the naming clause opens the piece, the journey starts with it, as before.
+  const direct = timeline([
+    { role: "hook", region_id: "rowers", text: "Look at the boat." },
+    { role: "detail", region_id: "rowers", text: "The rowers stand for all the colonies in this crossing. A farmer with a bandaged head rows at the back." },
+    { role: "payoff", region_id: "rowers", text: "They row together." },
+  ]);
+  const plain = alignNarrativeCamera(direct.beats, direct.words, scene, direct.duration, "vertical", "detailed", fullView);
+  const journey = plain.find(shot => shot.subject_source === "spoken words");
+  assert.equal(journey?.region_id, "farmer"); assert.match(journey.narration_excerpt, /^A farmer/);
+});
+
 test("the turn cuts to its evidence when it changes the subject, and flows when it stays", () => {
   const turned = timeline([
     { role: "hook", region_id: "doorway", text: "Nobody in this room expected the man in the doorway." },

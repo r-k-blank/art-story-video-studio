@@ -7,7 +7,12 @@ export type WikiCandidate = { title: string; query: string; rank: number; intro?
 
 // Lists, year pages and portals never describe one painting.
 const NON_ARTICLE = /^(list of |lists of |category:|portal:|template:|timeline of )|\bin \d{3,4}$|^\d{3,4}s? in /i;
-const ARTWORK_CUE = /\b(painting|painted|oil on canvas|on canvas|on panel|tempera|fresco|watercolou?r|gouache|triptych|diptych|altarpiece|mural|panel painting|engraving|etching|drawing|sculpture)\b/i;
+// Plurals and hyphens count: "three 1851 oil-on-canvas paintings" is an artwork article.
+const ARTWORK_CUE = /\b(paintings?|painted|oil[- ]on[- ]canvas|on[- ]canvas|on[- ]panel|tempera|fresco(?:e?s)?|watercolou?rs?|gouache|triptychs?|diptychs?|altarpieces?|murals?|engravings?|etchings?|drawings?|sculptures?)\b/i;
+// An article about a work in another medium names the painting it is about ("is a sonnet … the 1851
+// painting"), so its defining noun decides. The words before that noun are adjectives, never
+// "painting", "by" or "of": "is a painting based on the poem" is still an artwork.
+const OTHER_WORK_LEAD = /^[^.]{0,300}?\b(?:is|was) an? (?:(?!(?:paintings?|portrait|work|by|of|on|after|from|based|inspired|about|depicting|in|with|and)\b)[\p{L}\p{N}'-]+ ){0,4}?(?:sonnet|poem|ballad|novel|novella|short story|play|opera|ballet|film|song|album|musical|symphony|television|video game)\b/iu;
 // A biography opens by saying who the person was ("was a French painter and lithographer"). The words
 // between "was a" and "painter" are adjectives, never "painting", "by" or "of": "is a painting by the
 // French painter" is an artwork.
@@ -35,7 +40,7 @@ export function scoreArtworkCandidate(candidate: WikiCandidate, artist: string, 
   const intro = candidate.intro || "";
   if (!intro || isNonArticle(candidate.title, intro) || fold(candidate.title) === fold(artistArticle)) return null;
   // The artist's own article names the painting ("His best-known painting is …") but is not about it.
-  if (words(candidate.title).join(" ") === words(artist).join(" ") || BIOGRAPHY_LEAD.test(intro)) return null;
+  if (words(candidate.title).join(" ") === words(artist).join(" ") || BIOGRAPHY_LEAD.test(intro) || OTHER_WORK_LEAD.test(intro)) return null;
   const lead = intro.slice(0, 450);
   if (!ARTWORK_CUE.test(lead)) return null;
   const surname = artistSurname(artist);

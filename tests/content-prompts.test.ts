@@ -100,3 +100,19 @@ test("titles, places and group adjectives are not unintroduced people", () => {
   assert.deepEqual(check("Then Anna Landolt bought it."), ["Anna Landolt"]);
   assert.deepEqual(check("Then Philip gave it away."), ["Philip"]);
 });
+
+test("longer places, institutions and currencies are not unintroduced people", () => {
+  // Found with The Art of Painting (12 December 2026): the model's turn failed on "1.82 million Reichsmark".
+  const vermeer = { artist: "Johannes Vermeer", title: "The Art of Painting" };
+  const check = (text: string) => unintroducedNames(`Look at the map. ${text}`, text, vermeer);
+  assert.deepEqual(check("In 1940 Hitler paid 1.82 million Reichsmark for it."), ["Hitler"], "the currency is not a person, the buyer still is");
+  assert.deepEqual(check("It sold for 1,500 Guilders."), [], "a unit after an amount with a thousands comma");
+  assert.deepEqual(check("Later it hung in New York City."), [], "a longer place after 'in'");
+  assert.deepEqual(check("It was shown at Hampton Court for a year."), [], "a longer place after 'at'");
+  assert.deepEqual(check("It now hangs in the Kunsthalle Bremen."), [], "a longer name right after 'the' is an institution");
+  // Still caught: people after "to", a possessive after "in", and a person after an adjective.
+  assert.deepEqual(check("In 1940, it went to Adolf Hitler."), ["Adolf Hitler"]);
+  assert.deepEqual(check("It is described in Anna Landolt's diary."), ["Anna Landolt's"]);
+  assert.deepEqual(check("It was sold through Joseph Duveen."), ["Joseph Duveen"]);
+  assert.deepEqual(check("Then the young Anna Landolt bought it."), ["Anna Landolt"]);
+});

@@ -15,6 +15,76 @@ def normalise_word(value: str) -> str:
     return ''.join(character for character in folded if character.isalnum())
 
 
+_UNITS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9}
+_TEENS = {'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16,
+          'seventeen': 17, 'eighteen': 18, 'nineteen': 19}
+_TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
+_CENTURIES = {**{word: value for word, value in _TEENS.items() if value >= 11}, 'twenty': 20}
+_YEAR_WORDS = set(_UNITS) | set(_TEENS) | set(_TENS) | {'hundred', 'thousand', 'and', 'oh', 'o'}
+_MAX_YEAR_WORDS = 6
+
+
+def _below_hundred(parts: list[str]) -> int | None:
+    if len(parts) == 1:
+        return _UNITS.get(parts[0]) or _TEENS.get(parts[0]) or _TENS.get(parts[0])
+    if len(parts) == 2 and parts[0] in _TENS and parts[1] in _UNITS:
+        return _TENS[parts[0]] + _UNITS[parts[1]]
+    return None
+
+
+def _spoken_year(parts: list[str]) -> int | None:
+    """A year said in words ("eighteen fifty-one", "nineteen hundred", "eighteen oh five", "two thousand and ten")."""
+    if len(parts) >= 2 and parts[0] in _CENTURIES:
+        century, rest = _CENTURIES[parts[0]] * 100, parts[1:]
+        if rest[0] == 'hundred':
+            rest = rest[1:]
+            if not rest: return century
+            if rest[0] == 'and': rest = rest[1:]
+            value = _below_hundred(rest)
+            return century + value if value else None
+        if len(rest) == 2 and rest[0] in ('oh', 'o') and rest[1] in _UNITS:
+            return century + _UNITS[rest[1]]
+        value = _below_hundred(rest)
+        return century + value if value and value >= 10 else None
+    if parts[:2] == ['two', 'thousand']:
+        rest = parts[2:]
+        if not rest: return 2000
+        if rest[0] == 'and': rest = rest[1:]
+        value = _below_hundred(rest)
+        return 2000 + value if value else None
+    return None
+
+
+def spoken_tokens(words: list[str]) -> list[tuple[str, int, int]]:
+    """Compare words as speech recognition writes them: a year said in words becomes its digits.
+
+    Whisper writes a spoken year as "1851", so the script words "eighteen fifty-one," are one
+    token "1851" spanning both words. Returns (normalised token, first word, end word) in order;
+    every other word is its own token. A year never spans a word that ends a clause.
+    """
+    tokens: list[tuple[str, int, int]] = []
+    index = 0
+    while index < len(words):
+        found = None
+        for end in range(min(len(words), index + _MAX_YEAR_WORDS), index, -1):
+            group = words[index:end]
+            if any(re.search(r'[^\w\s\'’-]["\'’”)]*$', word) for word in group[:-1]): continue
+            parts = [normalise_word(part) for word in group for part in re.split(r'[-‐‑–]', word)]
+            parts = [part for part in parts if part]
+            if not parts or any(part not in _YEAR_WORDS for part in parts): continue
+            year = _spoken_year(parts)
+            if year is not None:
+                found = (str(year), index, end)
+                break
+        if found:
+            tokens.append(found)
+            index = found[2]
+        else:
+            tokens.append((normalise_word(words[index]), index, index + 1))
+            index += 1
+    return tokens
+
+
 def pcm_tail(audio_path: str) -> dict[str, Any]:
     try:
         with wave.open(audio_path, 'rb') as audio:
@@ -37,11 +107,16 @@ def analyse_concordance(script: str, recognised: list[dict[str, Any]], aligned: 
                         duration: float, tail: dict[str, Any] | None = None) -> dict[str, Any]:
     if not math.isfinite(duration) or duration <= 0: raise ValueError('A valid master duration is required.')
     words = re.findall(r'\S+', script.strip())
-    expected = [normalise_word(word) for word in words]
+    expected_tokens = spoken_tokens(words)
+    heard_tokens = spoken_tokens([str(word.get('word', '')).strip() for word in recognised])
     heard = [normalise_word(str(word.get('word', ''))) for word in recognised]
-    matcher = difflib.SequenceMatcher(a=expected, b=heard, autojunk=False)
+    matcher = difflib.SequenceMatcher(a=[token[0] for token in expected_tokens], b=[token[0] for token in heard_tokens], autojunk=False)
     missing, unexpected = [], []
-    for action, left, right, first, last in matcher.get_opcodes():
+    matches = 0
+    for action, left_token, right_token, first_token, last_token in matcher.get_opcodes():
+        left, right = (expected_tokens[left_token][1], expected_tokens[right_token - 1][2]) if right_token > left_token else (0, 0)
+        first, last = (heard_tokens[first_token][1], heard_tokens[last_token - 1][2]) if last_token > first_token else (0, 0)
+        if action == 'equal': matches += right - left
         if action in ('delete', 'replace'):
             for index in range(left, right):
                 timing = aligned[index] if index < len(aligned) else {}
@@ -57,7 +132,6 @@ def analyse_concordance(script: str, recognised: list[dict[str, Any]], aligned: 
                     'start': round(max(0, min(duration, float(row.get('start', 0)))), 3),
                     'end': round(max(0, min(duration, float(row.get('end', duration)))), 3),
                     'reason': 'possible_repetition' if repetition else 'unmatched_speech', 'requires_audition': True})
-    matches = sum(block.size for block in matcher.get_matching_blocks())
     last_word = max((float(row.get('end', 0)) for row in recognised), default=0)
     acoustic = tail or {'checked': False, 'possible_cut': None}
     issues = []

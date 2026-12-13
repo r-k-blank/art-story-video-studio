@@ -141,6 +141,38 @@ test("the artist's biography is never taken for the artwork, even when the title
   assert.ok((score("The Raft of the Medusa") ?? 0) > (score("Le Radeau de la Méduse (film)") ?? 0));
 });
 
+test("a plural, hyphenated artwork lead wins over a poem about the same painting", async () => {
+  // Live results on 11 December 2026, shortened: research chose the sonnet, because "oil-on-canvas
+  // paintings" did not read as an artwork while the sonnet's lead mentions "the 1851 painting".
+  const intros: Record<string, string> = {
+    "Emanuel Leutze": "Emanuel Gottlieb Leutze (May 24, 1816 – July 18, 1868) was a German-born American history painter, best known for his 1851 painting Washington Crossing the Delaware.",
+    "Leutze": "Leutze is the surname of the following notable people:",
+    "Washington Crossing the Delaware": "Washington Crossing the Delaware may refer to:",
+    "Washington Crossing the Delaware (1851 paintings)": "Washington Crossing the Delaware is the title of three 1851 oil-on-canvas paintings by the German-American artist Emanuel Leutze depicting  General George Washington's crossing of the Delaware River with the Continental Army on the night of December 25–26, 1776, during the American Revolutionary War.",
+    "Washington Crossing the Delaware (sonnet)": "\"Washington Crossing the Delaware\" is a sonnet that was written in 1936 by David Shulman. The title and subject of the poem refer to the scene in the 1851 painting Washington Crossing the Delaware by Emanuel Gottlieb Leutze.",
+    "Signing of the Alaska Treaty": "Signing of the Alaska Treaty is an 1867 painting by Emanuel Leutze.",
+  };
+  const titleQuery = "\"Washington Crossing the Delaware\" Emanuel Leutze";
+  const query: WikiQuery = async (params) => {
+    if (params.list === "search") return { query: { search: (params.srsearch === titleQuery
+      ? ["Emanuel Leutze", "Washington Crossing the Delaware (sonnet)", "Washington Crossing the Delaware", "Washington Crossing the Delaware (1851 paintings)"]
+      : ["Emanuel Leutze", "Leutze", "Signing of the Alaska Treaty"]).map(title => ({ title })) } };
+    const titles = String(params.titles).split("|");
+    return { query: { pages: Object.fromEntries(titles.map((title, index) => [String(index), { title, extract: intros[title] || "" }])) } };
+  };
+  const research = await collectWikipediaResearch("Emanuel Leutze", "Washington Crossing the Delaware", query);
+  assert.deepEqual(research.sources.map(source => [source.role, source.title]), [["artwork", "Washington Crossing the Delaware (1851 paintings)"], ["artist", "Emanuel Leutze"]]);
+  const score = (title: string) => scoreArtworkCandidate({ title, query: titleQuery, rank: 0, intro: intros[title] }, "Emanuel Leutze", "Washington Crossing the Delaware", titleQuery);
+  assert.equal(score("Washington Crossing the Delaware (sonnet)"), null, "a sonnet about the painting is not the painting");
+  // A painting of a poem is still a painting.
+  const ophelia = scoreArtworkCandidate({ title: "The Lady of Shalott (painting)", query: "q", rank: 0,
+    intro: "The Lady of Shalott is a painting based on the poem by Alfred, Lord Tennyson, by the English painter John William Waterhouse." }, "John William Waterhouse", "The Lady of Shalott", "q");
+  assert.ok((ophelia ?? 0) > 0);
+  assert.equal(scoreArtworkCandidate({ title: "The Lady of Shalott", query: "q", rank: 0,
+    intro: "\"The Lady of Shalott\" is a lyrical ballad by Alfred, Lord Tennyson. It inspired many paintings, among them several by John William Waterhouse." }, "John William Waterhouse", "The Lady of Shalott", "q"), null,
+  "the poem's article names the paintings but is about a poem");
+});
+
 test("a short article whose story sits under an unusual heading keeps it", () => {
   // Beata Beatrix on Wikipedia (2 December 2026), shortened: its story is under "Painting".
   const article = "Beata Beatrix is a painting by Dante Gabriel Rossetti.\n\n\n== Painting ==\nRossetti modelled Beatrice after his deceased wife, Elizabeth Siddal. The white poppy represents laudanum, the means of her death.\n\n\n== References ==\nReference list.";

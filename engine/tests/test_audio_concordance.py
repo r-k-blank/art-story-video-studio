@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 import unittest
 import wave
-from art_engine.audio_concordance import analyse_concordance, normalise_word, pcm_tail
+from art_engine.audio_concordance import analyse_concordance, normalise_word, pcm_tail, spoken_tokens
 
 
 class ConcordanceTests(unittest.TestCase):
@@ -30,6 +30,19 @@ class ConcordanceTests(unittest.TestCase):
         self.assertEqual(normalise_word('trompe-l’œuvre'), normalise_word("trompe-l'oeuvre"))
         result = analyse_concordance('Adélaïde', [{'word': 'Adelaide', 'start': 0, 'end': .5}], [], 1)
         self.assertEqual(result['matched_word_ratio'], 1)
+
+    def test_a_year_in_words_is_the_year_whisper_writes_in_digits(self):
+        self.assertEqual(spoken_tokens('In eighteen fifty-one, it sailed'.split()),
+                         [('in', 0, 1), ('1851', 1, 3), ('it', 3, 4), ('sailed', 4, 5)])
+        for text, year in (('nineteen hundred', '1900'), ('eighteen oh five', '1805'), ('eighteen hundred and five', '1805'),
+                           ('two thousand and ten', '2010'), ('twenty twenty-one', '2021'), ('Fifteen-seventeen.', '1517')):
+            self.assertEqual(spoken_tokens(text.split()), [(year, 0, len(text.split()))], text)
+        for text in ('twenty years', 'nineteen five', 'in nineteen, forty men', 'fifty-one'):
+            self.assertTrue(all(first + 1 == end for _, first, end in spoken_tokens(text.split())), text)
+        recognised = [{'word': ' In', 'start': 0, 'end': .2}, {'word': ' 1851,', 'start': .3, 'end': 1.1}]
+        result = analyse_concordance('In eighteen fifty-one,', recognised, [], 1.5)
+        self.assertEqual(result['matched_word_ratio'], 1)
+        self.assertFalse(result['requires_review'])
 
     def test_boundary_energy_is_checked_on_actual_pcm_without_hiding_intentional_silence(self):
         with tempfile.TemporaryDirectory() as directory:

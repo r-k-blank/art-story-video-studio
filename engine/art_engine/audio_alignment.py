@@ -4,7 +4,7 @@ import difflib
 import re
 from dataclasses import asdict
 from typing import Any
-from .audio_concordance import normalise_word
+from .audio_concordance import normalise_word, spoken_tokens
 
 
 def _timestamp(seconds: float) -> str:
@@ -35,23 +35,65 @@ def _acceleration_failure(stage: str, error: Exception) -> dict[str, str]:
     return {"stage": stage, "reason": reason}
 
 
-def _align_script(script: str, recognised: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _spread(source: list[str], first: int, end: int, start_time: float, end_time: float) -> list[tuple[float, float]]:
+    """Split one recognised span across script words by their spoken length."""
+    weights = [max(1, len(_normalise_word(word))) for word in source[first:end]]
+    total, cursor, spans = float(sum(weights)), 0.0, []
+    for weight in weights:
+        left = start_time + (end_time - start_time) * cursor / total
+        cursor += weight
+        spans.append((left, start_time + (end_time - start_time) * cursor / total))
+    return spans
+
+
+def _place(aligned: list[dict[str, Any] | None], source: list[str], script_range: tuple[int, int],
+           recognised: list[dict[str, Any]], heard_range: tuple[int, int], matched: bool,
+           minimum_seconds_per_word: float = 0.0) -> None:
+    (first, end), (heard_first, heard_end) = script_range, heard_range
+    heard = recognised[heard_first:heard_end]
+    # A misheard word's own timestamp is weak (Whisper gave "Emmanuel" 0.06 s): one too short for a word shares the span instead.
+    one_to_one = end - first == len(heard) and all(float(rec["end"]) - float(rec["start"]) >= minimum_seconds_per_word for rec in heard)
+    if one_to_one:
+        spans = [(float(rec["start"]), float(rec["end"])) for rec in heard]
+        confidences = [float(rec.get("probability", 0.8)) for rec in heard]
+    else:
+        spans = _spread(source, first, end, float(heard[0]["start"]), float(heard[-1]["end"]))
+        confidences = [sum(float(rec.get("probability", 0.8)) for rec in heard) / len(heard)] * (end - first)
+    for offset, ((start_time, end_time), confidence) in enumerate(zip(spans, confidences)):
+        word = {"word": source[first + offset], "start": start_time, "end": end_time, "matched": matched}
+        if matched:
+            word["confidence"] = confidence
+        else:
+            # Heard as another word ("Peter" for "Pieter"): the timing is the recognised word's, the text is not confirmed.
+            word.update(confidence=min(0.5, confidence), timing_source="asr-substitution")
+        aligned[first + offset] = word
+
+
+def _align_script(script: str, recognised: list[dict[str, Any]], minimum_seconds_per_word: float = 0.09) -> list[dict[str, Any]]:
+    """Give every script word a time from the recognised words.
+
+    Words match after normalisation, and a year the script spells out matches the digits
+    Whisper writes ("eighteen fifty-one" = "1851"). Script words heard as other words
+    (a misrecognised name) take the recognised words' timing when that leaves each at
+    least `minimum_seconds_per_word`; the rest are interpolated between their neighbours.
+    """
     source = _script_words(script)
-    source_norm = [_normalise_word(word) for word in source]
-    recognised_norm = [_normalise_word(str(word["word"])) for word in recognised]
-    matcher = difflib.SequenceMatcher(a=source_norm, b=recognised_norm, autojunk=False)
+    source_tokens = spoken_tokens(source)
+    heard_tokens = spoken_tokens([str(word["word"]).strip() for word in recognised])
+    matcher = difflib.SequenceMatcher(a=[token[0] for token in source_tokens], b=[token[0] for token in heard_tokens], autojunk=False)
     aligned: list[dict[str, Any] | None] = [None] * len(source)
 
-    for block in matcher.get_matching_blocks():
-        for offset in range(block.size):
-            rec = recognised[block.b + offset]
-            aligned[block.a + offset] = {
-                "word": source[block.a + offset],
-                "start": float(rec["start"]),
-                "end": float(rec["end"]),
-                "confidence": float(rec.get("probability", 0.8)),
-                "matched": True,
-            }
+    for action, left, right, first, last in matcher.get_opcodes():
+        if action == "equal":
+            for offset in range(right - left):
+                token, heard = source_tokens[left + offset], heard_tokens[first + offset]
+                _place(aligned, source, token[1:], recognised, heard[1:], matched=True)
+        elif action == "replace":
+            script_range = (source_tokens[left][1], source_tokens[right - 1][2])
+            heard_range = (heard_tokens[first][1], heard_tokens[last - 1][2])
+            span = float(recognised[heard_range[1] - 1]["end"]) - float(recognised[heard_range[0]]["start"])
+            if span >= (script_range[1] - script_range[0]) * minimum_seconds_per_word:
+                _place(aligned, source, script_range, recognised, heard_range, matched=False, minimum_seconds_per_word=minimum_seconds_per_word)
 
     anchors = [index for index, word in enumerate(aligned) if word is not None]
     if not anchors and recognised:
@@ -275,7 +317,8 @@ def align_audio(audio_path: str, script: str, model_name: str = "small", device:
         "script_sha256": hashlib.sha256(script.encode('utf-8')).hexdigest(),
         "spoken_sha256": hashlib.sha256(spoken_script.encode('utf-8')).hexdigest(),
         "pronunciation_signature": text_map['signature'] if text_map else None,
-        "timing_provenance": {"master": "final-decoded-audio", "matched_words": "asr-word-timestamps", "unmatched_words": "interpolated-estimates"},
+        "timing_provenance": {"master": "final-decoded-audio", "matched_words": "asr-word-timestamps", "misheard_words": "asr-word-timestamps-of-the-recognised-words",
+                              "unmatched_words": "interpolated-estimates"},
         "language": info.language,
         "language_probability": round(float(info.language_probability), 4),
         "duration": round(float(info.duration), 3),

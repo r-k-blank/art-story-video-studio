@@ -54,7 +54,23 @@ export function usesNarrativeCamera(syncMode: string, pkg: any): boolean {
  * "young man holds the severed head by its hair". Mirrors DETAIL_COVERS_SUBJECT
  * in editorial_planner.py; keep both in step. */
 export const DETAIL_COVERS_SUBJECT = .2;
+/** Shortest stay on the current subject before the camera leaves for one named
+ * later in the same piece, and shortest journey after it. */
+const MIN_STAY_BEFORE_TRAVEL = 1.2;
 type Pace = { target: number; min: number; max: number };
+const CLAUSE_END = /[,;:.!?]["'”’)]*$/;
+/** Index of the word where the clause naming `named` begins inside the piece: the
+ * shortest ending of the piece that still names it, moved back to the start of its
+ * clause. 0 when the naming begins with the piece. "a man of African descent, a
+ * farmer with a bandaged head" names the farmer from "a farmer". */
+export function namingClauseStart(pieceWords: any[], named: any, regions: any[], currentId: string | undefined): number {
+  let from = -1;
+  for (let index = pieceWords.length - 1; index > 0 && from < 0; index--) {
+    if (namedRegion(pieceWords.slice(index).map(word => word.word).join(" "), regions, currentId)?.id === named?.id) from = index;
+  }
+  while (from > 0 && !CLAUSE_END.test(String(pieceWords[from - 1]?.word ?? ""))) from--;
+  return Math.max(0, from);
+}
 /** Cut times inside one long passage: the spoken boundaries closest to an even
  * rhythm, preferring sentence ends, then clause ends. Every piece lasts at least
  * the pacing minimum and a passage gets at most three pieces.
@@ -116,11 +132,19 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
     const start = starts[index], end = index === narrative.length - 1 ? duration : starts[index + 1], payoff = beat.role === "payoff";
     const bounds = [start, ...passageCuts(aligned, start, end, pace), end];
     let current = region;
+    const push = (start: number, end: number, target: any, instruction: string, transition: string, spoken: any[], hold: number) =>
+      shots.push({ start_seconds: start, end_seconds: end, ...target, edit_instruction: instruction, transition,
+        narrative_role: beat.role, evidence_claim_ids: beat.claim_ids, narration_excerpt: spoken.map(word => word.word).join(" ") || beat.excerpt,
+        timing_source: "display-word alignment on adopted master", payoff_hold_seconds: hold });
     for (let piece = 0; piece < bounds.length - 1; piece++) {
       const last = piece === bounds.length - 2;
-      const pieceWords = aligned.filter(word => Number(word.start) >= bounds[piece] - 1e-6 && (last || Number(word.start) < bounds[piece + 1] - 1e-6));
+      let pieceWords = aligned.filter(word => Number(word.start) >= bounds[piece] - 1e-6 && (last || Number(word.start) < bounds[piece + 1] - 1e-6));
+      let pieceStart = bounds[piece];
       const { safe, zoom, x, y } = framingFor(current);
       let target: any = { focus_label: current.label, region_id: current.id, x, y, zoom }, instruction: string, transition = "continuous";
+      // A piece that names nothing new keeps moving gently on its subject.
+      const idle = (): [any, string] => piece % 2 === 1 && safe / zoom >= 1.15 ? [{ ...target, zoom: Math.min(safe, zoom * 1.25) }, "slow_push"]
+        : zoom >= 1.3 ? [{ ...target, zoom: Math.max(1, zoom / 1.25) }, "slow_pullback"] : [target, "ambient_drift"];
       const named = piece > 0 && !(payoff && last) ? namedRegion(pieceWords.map(word => word.word).join(" "), regions, current.id) : null;
       // The opening is a push already framed on the hook's evidence at 0.0 s; a
       // reframe would start on the whole artwork and spend the hook travelling.
@@ -135,18 +159,22 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
       } else if (named && boxShareInside(named, shownBox(current)) < .5 && !standsFor(current, named)) {
         // The named subject is not in the current frame, and the frame is not a
         // principal part of it, so the camera goes to it: across the painting,
-        // or opening out from a small detail to the whole subject.
+        // or opening out from a small detail to the whole subject. It stays while the
+        // words still describe what it shows and leaves when the naming clause begins:
+        // the rowers stay on screen for "a man of African descent", then the camera
+        // goes to "a farmer with a bandaged head".
+        const from = namingClauseStart(pieceWords, named, regions, current.id), leave = from > 0 ? Number(pieceWords[from].start) : NaN;
+        if (leave - pieceStart >= MIN_STAY_BEFORE_TRAVEL && bounds[piece + 1] - leave >= Math.max(MIN_STAY_BEFORE_TRAVEL, pace.min * 2 / 3)) {
+          const [stay, motion] = idle();
+          push(pieceStart, leave, stay, motion, transition, pieceWords.slice(0, from), 0);
+          pieceStart = leave; pieceWords = pieceWords.slice(from);
+        }
         const framing = framingFor(named);
         target = { focus_label: named.label, region_id: named.id, x: framing.x, y: framing.y, zoom: framing.zoom, from_region_id: current.id, subject_source: "spoken words" };
         instruction = "continuous_reframe";
         current = named;
-      } else if (piece % 2 === 1 && safe / zoom >= 1.15) { target.zoom = Math.min(safe, zoom * 1.25); instruction = "slow_push"; }
-      else if (zoom >= 1.3) { target.zoom = Math.max(1, zoom / 1.25); instruction = "slow_pullback"; }
-      else instruction = "ambient_drift";
-      shots.push({ start_seconds: bounds[piece], end_seconds: bounds[piece + 1], ...target, edit_instruction: instruction, transition,
-        narrative_role: beat.role, evidence_claim_ids: beat.claim_ids, narration_excerpt: pieceWords.map(word => word.word).join(" ") || beat.excerpt,
-        timing_source: "display-word alignment on adopted master",
-        payoff_hold_seconds: payoff && last ? Math.max(0, duration - Number(aligned.at(-1).end)) : 0 });
+      } else [target, instruction] = idle();
+      push(pieceStart, bounds[piece + 1], target, instruction, transition, pieceWords, payoff && last ? Math.max(0, duration - Number(aligned.at(-1).end)) : 0);
     }
   });
   if (shots.some(b => !Number.isFinite(b.start_seconds) || !Number.isFinite(b.end_seconds) || b.end_seconds <= b.start_seconds)) throw inputError("Narrative camera has overlapping or empty shots. Review the word alignment.", 409);

@@ -57,6 +57,52 @@ class AudioAlignmentTests(unittest.TestCase):
         self.assertAlmostEqual(words[0]["start"], 0.1)
         self.assertAlmostEqual(words[-1]["end"], 0.9)
 
+    def test_a_year_in_words_takes_the_time_whisper_gives_its_digits(self):
+        # Found with Washington Crossing the Delaware (11 December 2026): "eighteen fifty-one" was interpolated.
+        recognised = [
+            {"word": " In", "start": 0.0, "end": 0.2, "probability": 0.9},
+            {"word": " 1851,", "start": 0.3, "end": 1.1, "probability": 0.8},
+            {"word": " Leutze", "start": 1.2, "end": 1.6, "probability": 0.7},
+        ]
+        words = _align_script("In eighteen fifty-one, Leutze", recognised)
+        self.assertTrue(all(word["matched"] for word in words))
+        self.assertEqual([word["word"] for word in words], ["In", "eighteen", "fifty-one,", "Leutze"])
+        self.assertAlmostEqual(words[1]["start"], 0.3)
+        self.assertAlmostEqual(words[1]["end"], 0.7)
+        self.assertAlmostEqual(words[2]["end"], 1.1)
+
+    def test_a_misheard_name_keeps_the_time_it_was_heard(self):
+        # Found with The Art of Painting (12 December 2026): "Pieter de Hooch" was spread over a pause.
+        recognised = [
+            {"word": " to", "start": 0.0, "end": 0.2, "probability": 0.9},
+            {"word": " Peter", "start": 0.3, "end": 0.6, "probability": 0.6},
+            {"word": " de", "start": 0.6, "end": 0.7, "probability": 0.6},
+            {"word": " Hook.", "start": 0.7, "end": 1.0, "probability": 0.5},
+            {"word": " His", "start": 2.0, "end": 2.2, "probability": 0.9},
+        ]
+        words = _align_script("to Pieter de Hooch. His", recognised)
+        self.assertEqual([(word["start"], word["end"]) for word in words[1:4]], [(0.3, 0.6), (0.6, 0.7), (0.7, 1.0)])
+        self.assertEqual([word["matched"] for word in words], [True, False, True, False, True])
+        self.assertTrue(all(word["timing_source"] == "asr-substitution" and word["confidence"] <= 0.5 for word in (words[1], words[3])))
+        # Fewer recognised words: the heard span is split by the script words' length.
+        merged = recognised[:1] + [{"word": " Peterdehook.", "start": 0.3, "end": 1.0, "probability": 0.5}] + recognised[4:]
+        words = _align_script("to Pieter de Hooch. His", merged)
+        self.assertAlmostEqual(words[1]["start"], 0.3)
+        self.assertAlmostEqual(words[3]["end"], 1.0)
+        self.assertLess(words[2]["end"] - words[2]["start"], words[1]["end"] - words[1]["start"])
+        # A misheard word too short to be a word (Whisper gave "Emmanuel" 0.06 s) shares the heard span by length.
+        flash = [{"word": " Emmanuel", "start": 0.3, "end": 0.36, "probability": 0.4}, {"word": " Loitza", "start": 0.36, "end": 0.86, "probability": 0.5}]
+        words = _align_script("to Emanuel Leutze His", recognised[:1] + flash + recognised[4:])
+        self.assertAlmostEqual(words[1]["start"], 0.3)
+        self.assertAlmostEqual(words[1]["end"], 0.3 + 0.56 * 7 / 13)
+        self.assertAlmostEqual(words[2]["end"], 0.86)
+        # A heard span too short for the script words is not trusted: they are interpolated between neighbours.
+        squeezed = recognised[:1] + [{"word": " Pit", "start": 0.3, "end": 0.4, "probability": 0.3}] + recognised[4:]
+        words = _align_script("to Pieter de Hooch. His", squeezed)
+        self.assertEqual([word.get("timing_source") for word in words[1:4]], [None, None, None])
+        self.assertAlmostEqual(words[1]["start"], 0.2)
+        self.assertAlmostEqual(words[3]["end"], 2.0)
+
     def test_cues_end_on_sentence_boundary(self):
         words = [
             {"word": "One", "start": 0.0, "end": 0.3, "confidence": 1.0},

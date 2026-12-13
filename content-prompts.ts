@@ -175,6 +175,10 @@ const GROUP_NOUNS = new Set(["monks", "nuns", "friars", "priests", "knights", "s
 const FOREIGN_ARTICLES = /^(?:de|van|von|da|di|del|la|le|el|los|las|les|il|lo)$/i;
 // "a young woman, perhaps Anna Landolt" still does not say who she is to the story.
 const PLACE_WORDS = new Set(["in", "at", "from", "to", "near", "into", "across", "through", "toward", "towards", "outside", "inside"]);
+// After these, a longer name is a place too ("in New York City"); "to", "from" and "through" also lead to people ("sold to Adolf Hitler").
+const STATIC_PLACE_WORDS = new Set(["in", "at", "near", "across", "outside", "inside"]);
+// A capitalised word after an amount is a currency or a unit ("1.82 million Reichsmark"), not a person. A bare year is not an amount.
+const AMOUNT_BEFORE = /(?:\b(?:hundred|thousand|million|billion)|\d+\.\d+|\d{1,3}(?:,\d{3})+)\s+$/i;
 // Sentence openers that are capitalised only because they start the sentence.
 const LEADING_WORDS = new Set(["then", "but", "and", "so", "later", "here", "there", "when", "while", "after", "before", "now", "perhaps", "maybe",
   "his", "her", "their", "the", "a", "an", "in", "on", "at", "yet", "still", "only", "even", "soon", "once", "today", "years", "decades"]);
@@ -217,8 +221,13 @@ export function unintroducedNames(script: string, passage: string, known: { arti
     if (meaningful.length === 1 && /\p{Lu}[\p{L}'’-]*\s+of\s+$/u.test(preceding)) continue;
     // One word after a preposition of place is a place ("in London"), not a person.
     if (meaningful.length === 1 && PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase())) continue;
+    // A longer name after a preposition of place is a place ("in New York City"), unless it owns something ("in Anna Landolt's diary").
+    if (STATIC_PLACE_WORDS.has(String(preceding.trim().split(/\s+/).at(-1) || "").toLowerCase()) && !/['’]s?$/u.test(words.at(-1) || "")) continue;
     // One word after an article is a thing or an adjective ("the Argus", "the approaching Argus", "an African crew member"), not a person.
     if (meaningful.length === 1 && /(?:^|\s)(?:a|an|the)\s+(?:\p{Ll}[\p{L}-]*\s+)?$/iu.test(preceding)) continue;
+    // A longer name right after "the" is an institution or a place ("the Kunsthalle Bremen"), not a person.
+    if (/(?:^|\s)the\s+$/iu.test(preceding)) continue;
+    if (AMOUNT_BEFORE.test(preceding)) continue;
     // Introduced earlier in the script: any of its words already spoken as a word.
     const earlierWords = new Set(before.split(/[^\p{L}'’-]+/u).filter(Boolean).map(bare));
     if (meaningful.some(word => earlierWords.has(bare(word)))) continue;
