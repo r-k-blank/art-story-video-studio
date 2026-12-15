@@ -173,6 +173,40 @@ test("a plural, hyphenated artwork lead wins over a poem about the same painting
   "the poem's article names the paintings but is about a poem");
 });
 
+test("a woodblock print is an artwork, and wins over a print series that only mentions drawings", async () => {
+  // Live results on 13 December 2026, shortened: research chose "Oceans of Wisdom", because "a woodblock
+  // print" did not read as an artwork while the series' lead mentions "preparatory drawings".
+  const intros: Record<string, string> = {
+    "Hokusai": "Katsushika Hokusai (c. 31 October 1760 – 10 May 1849) was a Japanese ukiyo-e artist of the Edo period, active as a painter and printmaker. His woodblock print series Thirty-Six Views of Mount Fuji includes the iconic print The Great Wave off Kanagawa.",
+    "Katsushika Ōi": "Katsushika Ōi (c. 1800 – c. 1866) was a Japanese ukiyo-e artist of the early 19th century Edo period. She was a daughter of Hokusai from his second wife.",
+    "The Great Wave off Kanagawa": "The Great Wave off Kanagawa (Japanese: 神奈川沖浪裏, Hepburn: Kanagawa-oki Nami Ura) is a woodblock print by the Japanese ukiyo-e artist Hokusai (1760–1849), created in late 1831 during the Edo period of Japanese history. The print depicts three boats moving through a storm-tossed sea, with a large, cresting wave forming a spiral in the centre over the boats and Mount Fuji in the background.",
+    "A Sudden Gust of Wind (after Hokusai)": "A Sudden Gust of Wind (after Hokusai) is a color photograph made by Jeff Wall in 1993. The large photograph is a rework version of the woodcut Yejiri Station, Province of Suruga (c. 1832) by Japanese artist Katsushika Hokusai.",
+    "Miss Hokusai": "Miss Hokusai is a Japanese historical manga series written and illustrated by Hinako Sugiura, telling the story of Katsushika Ōi who worked in the shadow of her father Hokusai.",
+    "Oceans of Wisdom": "Oceans of Wisdom (Japanese: Chie no umi) is a chūban yoko-e (19 × 25.4 cm) sized woodblock print series by the Japanese artist Hokusai. The ten fishing-themed prints comprise one of Hokusai's rarest sets. Published by Moriya Jihei, it seems to have been issued around 1832–1834 and publication of the prints ceased abruptly. Some preparatory drawings are extant for prints that were never made.",
+    "Thirty-six Views of Mount Fuji": "Thirty-six Views of Mount Fuji is a series of landscape prints by the Japanese ukiyo-e artist Hokusai (1760–1849). The series depicts Mount Fuji from different locations and in various seasons and weather conditions.",
+    "Our Huge Adventure": "Little Einsteins: Our Huge Adventure is a 2005 American live action/animated musical science fantasy adventure film produced by The Baby Einstein Company and Curious Pictures.",
+  };
+  const titleQuery = "\"The Great Wave off Kanagawa\" Katsushika Hokusai";
+  const query: WikiQuery = async (params) => {
+    if (params.list === "search") return { query: { search: (params.srsearch === titleQuery
+      ? ["The Great Wave off Kanagawa", "Hokusai", "Oceans of Wisdom", "Thirty-six Views of Mount Fuji", "Our Huge Adventure"]
+      : ["Hokusai", "Katsushika Ōi", "The Great Wave off Kanagawa", "A Sudden Gust of Wind (after Hokusai)", "Miss Hokusai"]).map(title => ({ title })) } };
+    const titles = String(params.titles).split("|");
+    return { query: { pages: Object.fromEntries(titles.map((title, index) => [String(index), { title, extract: intros[title] || "" }])) } };
+  };
+  const research = await collectWikipediaResearch("Katsushika Hokusai", "The Great Wave off Kanagawa", query);
+  assert.deepEqual(research.sources.map(source => [source.role, source.title]), [["artwork", "The Great Wave off Kanagawa"], ["artist", "Hokusai"]]);
+  // The print media are artwork cues in their own right.
+  const print = (lead: string) => scoreArtworkCandidate({ title: "Fine Wind, Clear Morning", query: "q", rank: 0, intro: lead }, "Katsushika Hokusai", "Fine Wind, Clear Morning", "q");
+  for (const lead of ["Fine Wind, Clear Morning is a woodcut by Hokusai.", "Fine Wind, Clear Morning is an ukiyo-e by Hokusai.", "Fine Wind, Clear Morning is a colour lithograph after Hokusai."]) {
+    assert.ok((print(lead) ?? 0) > 0, lead);
+  }
+  // A photograph that reworks a woodcut names the woodcut, but is a work in another medium.
+  const yejiriQuery = "\"Yejiri Station, Province of Suruga\" Katsushika Hokusai";
+  assert.equal(scoreArtworkCandidate({ title: "A Sudden Gust of Wind (after Hokusai)", query: yejiriQuery, rank: 0, intro: intros["A Sudden Gust of Wind (after Hokusai)"] },
+    "Katsushika Hokusai", "Yejiri Station, Province of Suruga", yejiriQuery), null);
+});
+
 test("a short article whose story sits under an unusual heading keeps it", () => {
   // Beata Beatrix on Wikipedia (2 December 2026), shortened: its story is under "Painting".
   const article = "Beata Beatrix is a painting by Dante Gabriel Rossetti.\n\n\n== Painting ==\nRossetti modelled Beatrice after his deceased wife, Elizabeth Siddal. The white poppy represents laudanum, the means of her death.\n\n\n== References ==\nReference list.";

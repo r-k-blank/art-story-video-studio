@@ -7,12 +7,15 @@ export type WikiCandidate = { title: string; query: string; rank: number; intro?
 
 // Lists, year pages and portals never describe one painting.
 const NON_ARTICLE = /^(list of |lists of |category:|portal:|template:|timeline of )|\bin \d{3,4}$|^\d{3,4}s? in /i;
-// Plurals and hyphens count: "three 1851 oil-on-canvas paintings" is an artwork article.
-const ARTWORK_CUE = /\b(paintings?|painted|oil[- ]on[- ]canvas|on[- ]canvas|on[- ]panel|tempera|fresco(?:e?s)?|watercolou?rs?|gouache|triptychs?|diptychs?|altarpieces?|murals?|engravings?|etchings?|drawings?|sculptures?)\b/i;
+// Plurals and hyphens count: "three 1851 oil-on-canvas paintings" is an artwork article. Prints are
+// artworks too: "is a woodblock print by … Hokusai" (without them, a print series that only mentions
+// "preparatory drawings" won over The Great Wave off Kanagawa).
+const ARTWORK_CUE = /\b(paintings?|painted|oil[- ]on[- ]canvas|on[- ]canvas|on[- ]panel|tempera|fresco(?:e?s)?|watercolou?rs?|gouache|triptychs?|diptychs?|altarpieces?|murals?|engravings?|etchings?|drawings?|sculptures?|prints?|woodblocks?|woodcuts?|lithographs?|linocuts?|mezzotints?|aquatints?|ukiyo-e)\b/i;
 // An article about a work in another medium names the painting it is about ("is a sonnet … the 1851
-// painting"), so its defining noun decides. The words before that noun are adjectives, never
-// "painting", "by" or "of": "is a painting based on the poem" is still an artwork.
-const OTHER_WORK_LEAD = /^[^.]{0,300}?\b(?:is|was) an? (?:(?!(?:paintings?|portrait|work|by|of|on|after|from|based|inspired|about|depicting|in|with|and)\b)[\p{L}\p{N}'-]+ ){0,4}?(?:sonnet|poem|ballad|novel|novella|short story|play|opera|ballet|film|song|album|musical|symphony|television|video game)\b/iu;
+// painting", "is a color photograph … a rework of the woodcut"), so its defining noun decides. The words
+// before that noun are adjectives, never "painting", "by" or "of": "is a painting based on the poem" is
+// still an artwork.
+const OTHER_WORK_LEAD = /^[^.]{0,300}?\b(?:is|was) an? (?:(?!(?:paintings?|portrait|work|by|of|on|after|from|based|inspired|about|depicting|in|with|and)\b)[\p{L}\p{N}'-]+ ){0,4}?(?:sonnet|poem|ballad|novel|novella|short story|play|opera|ballet|film|song|album|musical|symphony|television|video game|photograph)\b/iu;
 // A biography opens by saying who the person was ("was a French painter and lithographer"). The words
 // between "was a" and "painter" are adjectives, never "painting", "by" or "of": "is a painting by the
 // French painter" is an artwork.
