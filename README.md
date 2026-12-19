@@ -8,7 +8,7 @@ Apasă **Check running MyVoice** pentru a verifica serviciul, vocea salvată și
 
 Pentru verificarea din terminal: `npm run voice:check`; pentru inventarul rapid fără procese Python: `npm run voice:check -- --files-only`. Sunt disponibile `--root` și `--voice`, precum și variabilele `ART_VIDEO_MYVOICE_DIR` și `ART_VIDEO_MYVOICE_VOICE_ID`. Un `MYVOICE_DATA` configurat este respectat și apare în raport. JSON-ul arată separat problemele fiecărui motor și versiunile verificate.
 
-MyVoice are acum un contract local de identificare și o blocare pe directorul său de date, pentru a preveni două instanțe care ar putea modifica aceleași lucrări. O instanță MyVoice deja pornită trebuie redeschisă pentru a încărca schimbările de cod. Progresul implementării este urmărit în [backlog](docs/planning/BACKLOG_IMPLEMENTARE.md).
+MyVoice are acum un contract local de identificare și o blocare pe directorul său de date, pentru a preveni două instanțe care ar putea modifica aceleași lucrări. O instanță MyVoice deja pornită trebuie redeschisă pentru a încărca schimbările de cod. Progresul implementării este urmărit în backlog.
 
 API-ul Studio poate pregăti un plan pentru scenariul salvat și aprobat, trimite o operație vocală persistentă și consulta starea ei. Repetarea aceleiași operații refolosește cererea salvată și același job, inclusiv după restart. Oprirea așteptării în Studio nu anulează sinteza acceptată de MyVoice. Sunt descrise în [contractul adaptorului vocal](docs/planning/CONTRACT_ADAPTOR_VOCAL.md) și [contractul joburilor](docs/planning/CONTRACT_JOBURI_MYVOICE.md).
 
