@@ -24,3 +24,8 @@ build/
 .caption-qa/
 .preview-*/
 .camera-smoke.mp4
+
+# Private planning notes: kept on this computer only, never published.
+docs/planning/*
+!docs/planning/CONTRACT_ADAPTOR_VOCAL.md
+!docs/planning/CONTRACT_JOBURI_MYVOICE.md

@@ -146,4 +146,5 @@ The channel plan these serve is `docs/planning/PLAN_FORMATE_CANAL.md`.
 ## Releases and planning docs
 
 - Version is kept in sync across `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. Installers are copied to `build/downloads/`; earlier installers there are kept, not overwritten.
-- Implementation progress, backlog and audits are tracked in `docs/planning/` (`PROGRES_IMPLEMENTARE.md`, `BACKLOG_IMPLEMENTARE.md`, `PLAN_COMPLET.md`, `AUDIT_*.md`), written in Romanian; update them alongside feature work, as existing commits do.
+- `docs/planning/` is private and git-ignored, except the two `CONTRACT_*.md` files: the GitHub repository is public, so never force-add those notes, and never push the local `release/*` or `private/*` branches, whose history contains them.
+- Implementation progress, backlog and audits are tracked in `docs/planning/` (`PROGRES_IMPLEMENTARE.md`, `BACKLOG_IMPLEMENTARE.md`, `PLAN_COMPLET.md`, `AUDIT_*.md`), written in Romanian; update them on disk alongside feature work.
