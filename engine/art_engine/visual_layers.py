@@ -32,6 +32,14 @@ DRAW_SECONDS, FADE_IN_SECONDS, FADE_OUT_SECONDS = .4, .2, .25
 INDICATOR_MIN_SECONDS, INDICATOR_MAX_SECONDS, INDICATOR_SPACING_SECONDS = 1.5, 4.0, 10.0
 SPLIT_SLIDE_SECONDS, SPLIT_MIN_SECONDS, SPLIT_MAX_SECONDS, SPLIT_PUSH = .35, 2.0, 5.0, 1.04
 SPLIT_SPACING_SECONDS, SPLIT_MAX_COUNT, SPLIT_LINE_RATIO = 12.0, 2, .004
+# The search timer of a "Spot it" challenge: a thin bar under the headline that
+# drains while the viewer searches. Mirrors TIMER_STYLE in visual-layers.js.
+TIMER_WIDTH_RATIO, TIMER_THICKNESS_RATIO, TIMER_MIN_SECONDS, TIMER_DEFAULT_TOP = .56, .009, 1.5, .1
+# The "lantern" (presentation.visual.dim = "auto"): while a ring, outline or label
+# shows a detail, the rest of the frame darkens by up to DIM_STRENGTH outside the
+# ring's ellipse, with a soft edge DIM_FEATHER ring-radii wide. Mirrors DIM_STYLE.
+DIM_STRENGTH, DIM_FEATHER = .55, .6
+DIM_KINDS = ("ring", "trace", "label")
 LABEL_PLACEMENTS = ("above", "below", "right", "left")
 LOUPE_PLACEMENTS = ("upper-left", "upper-right", "middle-left", "middle-right")
 LOUPE_ROWS = {"upper": .32, "middle": .52}
@@ -91,6 +99,12 @@ def ring_geometry(rect: tuple[float, float, float, float], width: float) -> dict
             "thickness": max(2, round(LINE_RATIO * width))}
 
 
+def dim_amount(distance: Any) -> Any:
+    """0 inside the ring's ellipse (distance <= 1), 1 beyond its feathered edge."""
+    t = np.clip((np.asarray(distance, dtype=np.float64) - 1.0) / DIM_FEATHER, 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
 def ring_arc(fraction: float) -> tuple[float, float]:
     return -90.0, -90.0 + 360.0 * _clamp(fraction, 0.0, 1.0)
 
@@ -119,6 +133,23 @@ def loupe_geometry(placement: str, width: float, height: float, sides: float = .
     cx = width * sides + r if column == "left" else width * (1 - sides) - r
     return {"cx": cx, "cy": height * LOUPE_ROWS.get(row, LOUPE_ROWS["middle"]), "r": r,
             "border": max(2, round(LOUPE_BORDER_RATIO * width))}
+
+
+def timer_state(timer: dict[str, Any], time: float) -> dict[str, float] | None:
+    """Share of the search time left and the bar's opacity, or None when inactive."""
+    start, end = float(timer.get("start_seconds", 0)), float(timer.get("end_seconds", 0))
+    if not (end > start) or not (start <= time < end):
+        return None
+    elapsed, remaining = time - start, end - time
+    return {"remaining": _clamp(remaining / (end - start), 0.0, 1.0),
+            "alpha": _clamp(min(elapsed / FADE_IN_SECONDS, remaining / FADE_OUT_SECONDS), 0.0, 1.0)}
+
+
+def timer_geometry(width: float, height: float, top: float) -> dict[str, float]:
+    """The bar's ends, centre line and thickness in output pixels."""
+    thickness = max(2, round(TIMER_THICKNESS_RATIO * width))
+    half = TIMER_WIDTH_RATIO * width / 2
+    return {"x0": width / 2 - half + thickness / 2, "x1": width / 2 + half - thickness / 2, "y": top * height + thickness / 2, "thickness": thickness}
 
 
 def polyline_prefix(points: list[list[float]], fraction: float) -> list[list[float]]:
@@ -538,7 +569,12 @@ def plan_visual_layers(document: dict[str, Any]) -> dict[str, Any]:
     claims = [str(claim) for claim in document.get("claims") or []]
     masks = document.get("masks") or {}
     rejected: list[dict[str, Any]] = []
+    searching = [(float(a), float(b)) for a, b in document.get("challenge") or []]
     splits = _plan_splits(document, camera, sentences, regions, rejected) if modes.get("split_screen") == "auto" else []
+    for split in [s for s in splits if any(s["start_seconds"] < b and s["end_seconds"] > a for a, b in searching)]:
+        splits.remove(split)
+        rejected.append({"kind": "split", "id": split["id"], "region_id": split["top"]["region_id"], "start_seconds": split["start_seconds"],
+                         "reason": "the viewer is still searching for the challenge's answer"})
     busy = [(float(a), float(b)) for a, b in document.get("avoid") or []] + [(s["start_seconds"], s["end_seconds"]) for s in splits]
 
     candidates: list[dict[str, Any]] = []
@@ -601,6 +637,8 @@ def plan_visual_layers(document: dict[str, Any]) -> dict[str, Any]:
                 candidate = timed(proposed, proposed["start_seconds"] + delay)
                 if candidate["end_seconds"] - candidate["start_seconds"] < INDICATOR_MIN_SECONDS - 1e-6:
                     reason = "too little narration remains for the indicator"
+                elif any(candidate["start_seconds"] < b and candidate["end_seconds"] > a for a, b in searching):
+                    reason = "the viewer is still searching for the challenge's answer"
                 elif any(candidate["start_seconds"] < b and candidate["end_seconds"] > a for a, b in busy):
                     reason = "a split screen or colour spotlight already guides this moment"
                 else:
@@ -617,9 +655,22 @@ def plan_visual_layers(document: dict[str, Any]) -> dict[str, Any]:
         if candidate["kind"] == "label":
             candidate["text"] = candidate.pop("label")
         indicators.append(candidate)
-    report.update({"indicators": len(indicators), "splits": len(splits), "rejected": len(rejected),
+    # A visible clock for the challenge: the bar drains until the answer comes.
+    timers: list[dict[str, Any]] = []
+    if modes.get("indicators") == "auto":
+        headline = document.get("headline")
+        for window_start, window_end in searching:
+            start, end = max(OPENING_CLEAR_SECONDS, window_start), min(duration, window_end)
+            if end - start < TIMER_MIN_SECONDS:
+                rejected.append({"kind": "timer", "start_seconds": round(start, 2), "reason": "the search is too short for a timer"})
+                continue
+            under_headline = headline and float(headline.get("start", 0)) < end and float(headline.get("end", 0)) > start
+            top = float(headline.get("bottom", .24)) if under_headline else float((document.get("safe_zone") or {}).get("top", TIMER_DEFAULT_TOP))
+            timers.append({"id": _stable_id("timer", round(window_start, 3), round(window_end, 3)), "start_seconds": round(start, 3),
+                           "end_seconds": round(end, 3), "top": round(_clamp(top, 0.0, .6), 4)})
+    report.update({"indicators": len(indicators), "splits": len(splits), "timers": len(timers), "rejected": len(rejected),
                    "note": "Placed from the narration and verified against the real camera path; no AI request."})
-    return {"version": VISUAL_LAYERS_VERSION, "indicators": indicators, "splits": splits, "rejected": rejected[:40], "report": report}
+    return {"version": VISUAL_LAYERS_VERSION, "indicators": indicators, "splits": splits, "timers": timers, "rejected": rejected[:40], "report": report}
 
 
 # ---- Drawing ----------------------------------------------------------------
@@ -641,6 +692,9 @@ class VisualLayerPainter:
         self.width, self.height = width, height
         self.indicators = [item for item in plan.get("visual_indicators") or [] if item.get("kind") in INDICATOR_KINDS]
         self.splits = list(plan.get("visual_splits") or [])
+        self.timers = list(plan.get("visual_timers") or [])
+        self.dim = _clamp(float(plan.get("visual_dim") or 0.0), 0.0, DIM_STRENGTH)
+        self._grid: tuple[np.ndarray, np.ndarray] | None = None
         self.regions = {str(region.get("id")): region for region in plan.get("visual_regions") or []}
         self.sides = float(plan.get("visual_safe_sides", .1))
         self.panel_height = height // 2
@@ -649,7 +703,7 @@ class VisualLayerPainter:
         self.drawn_frames = 0
 
     def __bool__(self) -> bool:
-        return bool(self.indicators or self.splits)
+        return bool(self.indicators or self.splits or self.timers)
 
     def apply(self, frame: np.ndarray, matrix: np.ndarray, now: float) -> np.ndarray:
         split = next((item for item in self.splits if split_state(item, now)), None)
@@ -658,9 +712,17 @@ class VisualLayerPainter:
             return self._split(frame, split, split_state(split, now))
         active = [(item, indicator_envelope(item, now)) for item in self.indicators]
         active = [(item, envelope) for item, envelope in active if envelope]
-        if not active:
+        timers = [(item, timer_state(item, now)) for item in self.timers]
+        timers = [(item, state) for item, state in timers if state]
+        if not active and not timers:
             return frame
         frame = frame.copy()
+        lit = next(((item, envelope) for item, envelope in active if self.dim and item.get("kind") in DIM_KINDS
+                    and self.regions.get(str(item.get("region_id")))), None)
+        if lit is not None:
+            self._dim(frame, _rect_in_frame(self.regions[str(lit[0]["region_id"])], matrix, self.source_w, self.source_h), lit[1])
+        for item, state in timers:
+            self._timer(frame, item, state)
         for item, envelope in active:
             region = self.regions.get(str(item.get("region_id")))
             if not region:
@@ -669,6 +731,32 @@ class VisualLayerPainter:
             getattr(self, f"_{item['kind']}")(frame, item, rect, matrix, envelope)
         self.drawn_frames += 1
         return frame
+
+    def _dim(self, frame, rect, envelope):
+        ring = ring_geometry(rect, self.width)
+        if self._grid is None:
+            self._grid = (np.arange(self.width, dtype=np.float32) + .5, np.arange(self.height, dtype=np.float32) + .5)
+        xs, ys = self._grid
+        dx = ((xs - ring["cx"]) / max(1e-6, ring["rx"]))[None, :] ** 2
+        dy = ((ys - ring["cy"]) / max(1e-6, ring["ry"]))[:, None] ** 2
+        factor = 1.0 - self.dim * envelope["alpha"] * dim_amount(np.sqrt(dx + dy)).astype(np.float32)
+        frame[:] = np.clip(np.rint(frame.astype(np.float32) * factor[:, :, None]), 0, 255).astype(np.uint8)
+
+    def _timer(self, frame, item, state):
+        bar = timer_geometry(self.width, self.height, float(item.get("top", TIMER_DEFAULT_TOP)))
+        thickness, y = int(bar["thickness"]), bar["y"]
+        filled = bar["x0"] + (bar["x1"] - bar["x0"]) * state["remaining"]
+        shift = 4
+        scale = 1 << shift
+        point = lambda x: (round(x * scale), round(y * scale))
+        track = frame.copy()
+        cv2.line(track, point(bar["x0"]), point(bar["x1"]), (14, 12, 12), thickness, cv2.LINE_AA, shift)
+        box = (int(bar["x0"]) - thickness - 2, int(y) - thickness - 2, int(bar["x1"]) + thickness + 2, int(y) + thickness + 2)
+        _blend(frame, track, .45 * state["alpha"], box)
+        if filled > bar["x0"] + .5:
+            fill = frame.copy()
+            cv2.line(fill, point(bar["x0"]), point(filled), ACCENT_BGR, thickness, cv2.LINE_AA, shift)
+            _blend(frame, fill, state["alpha"], box)
 
     def _ring(self, frame, item, rect, matrix, envelope):
         ring = ring_geometry(rect, self.width)

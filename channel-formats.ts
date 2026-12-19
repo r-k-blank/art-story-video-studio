@@ -7,6 +7,7 @@ import type { Express } from "express";
 import { inputError, invalidate } from "./studio-core.js";
 import type { EvidencePack } from "./story-schemas.js";
 import { type HookFamily } from "./content-prompts.js";
+import { meaningfulTokens } from "./region-matching.js";
 
 export type ChannelFormat = { id: string; name: string; summary: string; families: HookFamily[]; guidance: string;
   presentation: { indicators: "off" | "auto"; caption_style: "kinetic" | "cinematic"; ending: "loop" | "art_minds"; cover: "hook" | "whole" | "detail" } };
@@ -26,7 +27,7 @@ export const CHANNEL_FORMATS: readonly ChannelFormat[] = Object.freeze([
     presentation: { indicators: "off", caption_style: "kinetic", ending: "loop", cover: "whole" } },
   { id: "spot_it", name: "Spot it", summary: "Challenges the viewer to find one clearly visible detail, then explains it.",
     families: ["viewer_challenge", "detail_reveal", "contrast"],
-    guidance: "Ask the viewer to find one specific, clearly visible detail in the first seconds, give them a moment, then show and explain it.",
+    guidance: "Ask the viewer to find one specific, clearly visible detail in the first seconds, and tell them exactly what it looks like (who or what it is, what it is doing), so they know what to search for; give them a moment, then show and explain it.",
     presentation: { indicators: "auto", caption_style: "kinetic", ending: "loop", cover: "hook" } },
 ] as ChannelFormat[]);
 const byId = new Map(CHANNEL_FORMATS.map(format => [format.id, format]));
@@ -66,6 +67,15 @@ export function formatBlock(format: ChannelFormat, availability: ReturnType<type
 Use these hook families, preferring them in this order: ${availability.families.join(", ")}. The recommended hook must be a ${primary} hook.${detail} The format never overrides the evidence rules: if the evidence cannot support it, say less, not more.\n`;
 }
 
+/** A challenge the viewer can play: the hook text names its target with at least
+ * one of the target label's own content words. "Person" (man, woman, figure) is
+ * too generic on its own: "find the man" in a crowd is not a fair search. */
+export function namesTarget(text: unknown, region: any): boolean {
+  if (!region) return false;
+  const label = meaningfulTokens(region.label);
+  return [...meaningfulTokens(text)].some(word => word !== "person" && label.has(word));
+}
+
 /** Faults in a brief written for a format. */
 export function formatIssues(brief: any, format: ChannelFormat, pack: EvidencePack): string[] {
   const availability = formatAvailability(format, pack);
@@ -76,6 +86,8 @@ export function formatIssues(brief: any, format: ChannelFormat, pack: EvidencePa
   if (recommended.family !== availability.families[0]) issues.push(`The "${format.name}" format needs the recommended hook to be a ${availability.families[0]} hook.`);
   if (format.id === "spot_it" && !availability.fallback && !availability.detail_regions.includes(recommended.opening_region_id))
     issues.push(`A "Spot it" hook must ask for a detail an observation confirms; open on one of: ${availability.detail_regions.join(", ")}.`);
+  if (format.id === "spot_it" && !availability.fallback && recommended.family === "viewer_challenge" && !namesTarget(recommended.text, pack.regions.find(region => region.region_id === recommended.opening_region_id)))
+    issues.push(`A "Spot it" hook must tell the viewer what to look for: describe the detail in its own words (region label: "${pack.regions.find(region => region.region_id === recommended.opening_region_id)?.label ?? recommended.opening_region_id}").`);
   if (format.id === "spot_it" && availability.fallback && brief.hooks.some((hook: any) => hook?.family === "viewer_challenge"))
     issues.push("No small detail is verified, so no hook may challenge the viewer to find one.");
   return issues;
@@ -86,6 +98,14 @@ export const FORMAT_MODES = ["off", "fixed", "rotate"] as const;
 export function resolveFormat(project: any): ChannelFormat | null {
   const saved = project?.story_format;
   return saved && saved.mode !== "off" && byId.has(saved.format_id) ? byId.get(saved.format_id)! : null;
+}
+/** A "Spot it" narration that opens by asking the viewer to find its hook's region:
+ * the camera then gives the viewer a search window before the answer. */
+export function challengeCamera(project: any): boolean {
+  if (resolveFormat(project)?.id !== "spot_it") return false;
+  const hookId = project?.package?.story?.hook_id, hooks = project?.story?.brief?.hooks;
+  const hook = Array.isArray(hooks) ? hooks.find((item: any) => item?.id === hookId) : null;
+  return hook?.family === "viewer_challenge" && hook?.opening_region_id === project?.package?.story?.narrative_beats?.[0]?.region_id;
 }
 /** Rotation: the available format used least recently by other episodes (ties keep catalogue order). */
 export function nextRotatedFormat(pack: EvidencePack, recentFormatIds: string[]): ChannelFormat | null {

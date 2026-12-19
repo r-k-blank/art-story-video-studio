@@ -34,8 +34,9 @@ import { applyTitleDirective, directivesReport, directivesSummary, hasDirectives
 const projectDirectiveSources = (project: any) => (Array.isArray(project?.research?.sources) ? project.research.sources : [])
   .filter((source: any) => typeof source?.summary === "string")
   .map((source: any) => ({ title: String(source.title || ""), extract: typeof source.full_text === "string" && source.full_text.length > source.summary.length ? source.full_text : source.summary }));
-import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents, emphasisTerms, phraseEmphasis, headlineLayout, KINETIC_POP, EMPHASIS_STYLE, HEADLINE_STYLE } from "./app/static/caption-layout.js";
+import { buildCaptionTimeline, captionMetrics, captionEvents, keywordEvents, emphasisTerms, phraseEmphasis, headlineLayout, KINETIC_POP, EMPHASIS_STYLE, HEADLINE_STYLE, KICKER_STYLE } from "./app/static/caption-layout.js";
 import { resolveHeadline, resolveShorts, shortsPresetPresentation } from "./shorts-preset.js";
+import { normalizeAnamorphic } from "./app/static/anamorphic.js";
 import { motionSfxReport, motionSfxTrack, planMotionSfx } from "./motion-sfx.js";
 import { applyWholeReveal } from "./shorts-camera.js";
 import { resolveEnding } from "./ending-configuration.js";
@@ -46,7 +47,7 @@ import { registerVoiceLeadTrimApi } from "./voice-lead-trim.js";
 import { PARALLAX_AMPLITUDE, currentVisualLayers, ensureDepthMap, ensureVisualLayers, parallaxBeats, registerVisualLayersApi, rendererLayers, resolveVisual, visualLayersDocument } from "./visual-language.js";
 import { ensureMusicAnalysis, previewMusicBeats, registerMusicSyncApi } from "./music-sync.js";
 import { snapCutsToBeats } from "./app/static/beat-sync.js";
-import { CHANNEL_FORMATS, registerChannelFormatApi, resolveFormat } from "./channel-formats.js";
+import { CHANNEL_FORMATS, challengeCamera, registerChannelFormatApi, resolveFormat } from "./channel-formats.js";
 import { registerSeriesApi } from "./story-series.js";
 import { applyHookVariant, hookVariantStep, registerHookVariantApi } from "./hook-variants.js";
 import { buildEvidencePack } from "./evidence-pack.js";
@@ -54,7 +55,7 @@ import { imageContext } from "./story-api.js";
 import { retentionLint } from "./retention-lint.js";
 import { cameraPacing, cameraBudget, directorInstructions, directorIssues, normalizeDirectorTiming, storyBeatInstructions, fullViewShare, regionFullViewShare, resolutionZoomLimit } from "./camera-director.js";
 import { effectBudget, effectDirectionInstructions, effectDirectionIssues, effectDirectionSchema, montageSchema, effectReviewSchema, effectReviewInstructions } from "./effects-director.js";
-import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions, keepRegionIds } from "./region-matching.js";
+import { clampCoordinate, clampZoom, meaningfulTokens, regionMatchScore, enrichBeatsWithRegions, keepRegionIds, regionLabelWarnings } from "./region-matching.js";
 import { collectWikipediaResearch } from "./research-sources.js";
 
 const execFileAsync = execute;
@@ -773,6 +774,10 @@ function normalizeBeats(beats: any[], requestedSeconds: number, focalPoints: any
       edit_instruction: String(raw.edit_instruction || "zoom_in"),
       // Only the whole-painting framing is recognised; other values are dropped.
       framing: raw.framing === "whole" ? "whole" : undefined,
+      // The anamorphic view turns a facing painting; a whole-painting shot never turns.
+      anamorphic: raw.framing === "whole" ? undefined : normalizeAnamorphic(raw.anamorphic) ?? undefined,
+      // The photograph's own red channel, labelled on screen (channel_view.py); export only.
+      channel_view: raw.framing !== "whole" && !normalizeAnamorphic(raw.anamorphic) && raw.channel_view === "red" ? "red" : undefined,
     });
   }
 
@@ -1865,7 +1870,9 @@ app.post("/api/projects/:project_id/effects/segment", async (req, res, next) => 
  * `project.analysis`, and what an artist reel stores for each added painting
  * (with `prefix` naming its analysis files). No visual observation is invented
  * when no provider answers. */
-async function analyzeArtworkImage(input: { imagePath: string; artist: string; title: string; directory: string; prefix: string; provider: string; visionModel?: unknown },
+async function analyzeArtworkImage(input: { imagePath: string; artist: string; title: string; directory: string; prefix: string; provider: string; visionModel?: unknown;
+  /** The editor's own visual analysis: replaces the vision request and passes the same validator. */
+  supplied?: any },
   secrets: any = {}): Promise<{ resultAnalysis: any; analysisAI: UnifiedAIResult | null }> {
     const { imagePath, artist, title, directory, prefix } = input;
     const selectedProvider = input.provider;
@@ -1874,7 +1881,15 @@ async function analyzeArtworkImage(input: { imagePath: string; artist: string; t
     let resultAnalysis: any = null;
     let analysisAI: UnifiedAIResult | null = null;
 
-    try {
+    if (input.supplied !== undefined) {
+      const supplied = input.supplied;
+      if (!supplied || typeof supplied !== "object" || Array.isArray(supplied)) throw inputError("The editor's analysis must be an object with the vision fields.");
+      const unknown = Object.keys(supplied).filter(key => !(SEMANTIC_ANALYSIS_KEYS as readonly string[]).includes(key));
+      if (unknown.length) throw inputError(`Unknown analysis fields: ${unknown.join(", ")}.`);
+      const issues = visionAnalysisIssues(supplied);
+      if (issues.length) throw inputError(`The editor's analysis was refused: ${issues.join("; ")}`, 422);
+      resultAnalysis = JSON.parse(JSON.stringify(supplied));
+    } else try {
       const visionImage = await visionImagePayload(imagePath, `${prefix}ai-vision-proxy.jpg`);
 
         const visionPrompt = `You are the visual-analysis agent in a careful art-video workflow.
@@ -1969,16 +1984,15 @@ async function researchProject(projectId: string, options: any = {}, secrets: an
     const research = await collectResearch(project.artist, project.artwork_title || "");
     const imagePath = path.join(getProjectPath(projectId), project.image_filename);
     const selectedProvider = normalizedProvider(options.ai_provider || project.ai_settings?.provider || "auto");
+    const supplied = options.analysis;
     const { resultAnalysis, analysisAI } = await analyzeArtworkImage({ imagePath, artist: project.artist, title: project.artwork_title || "",
-      directory: getProjectPath(projectId), prefix: "", provider: selectedProvider, visionModel: options.vision_model }, secrets);
+      directory: getProjectPath(projectId), prefix: "", provider: selectedProvider, visionModel: options.vision_model, supplied }, secrets);
 
     project.research = research;
-    project.analysis = {
-      provider: analysisAI?.provider || "local-fallback",
-      model: analysisAI?.model || "local-structured-fallback",
-      result: resultAnalysis,
-    };
-    project.ai_settings = {
+    project.analysis = supplied !== undefined
+      ? { provider: "editor", model: "editor-supplied", result: resultAnalysis }
+      : { provider: analysisAI?.provider || "local-fallback", model: analysisAI?.model || "local-structured-fallback", result: resultAnalysis };
+    if (supplied === undefined) project.ai_settings = {
       ...(project.ai_settings || {}),
       provider: selectedProvider,
       last_provider: analysisAI?.provider || "local-fallback",
@@ -2003,8 +2017,102 @@ async function researchProject(projectId: string, options: any = {}, secrets: an
     throw err;
   }
 }
+// Editor corrections to the visual analysis: boxes, labels, keywords, subjects. The
+// merged result passes the same validator as a vision model's answer, the local engine
+// refines the regions again and keepRegionIds keeps every id whose label is unambiguous.
+const SEMANTIC_ANALYSIS_KEYS = ["visible_subjects", "notable_details", "composition", "palette_and_light", "style_observations",
+  "details_to_verify", "focal_regions", "action_regions"] as const;
+app.put("/api/projects/:project_id/analysis", async (req, res, next) => {
+  try {
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !body.changes || typeof body.changes !== "object" || Array.isArray(body.changes)
+      || Object.keys(body).some(key => !["changes", "dry_run"].includes(key))) throw inputError(`Send { "changes": { ... } } with any of: ${SEMANTIC_ANALYSIS_KEYS.join(", ")}.`);
+    const unknown = Object.keys(body.changes).filter(key => !(SEMANTIC_ANALYSIS_KEYS as readonly string[]).includes(key));
+    if (unknown.length) throw inputError(`Only the visual analysis can be corrected here; unknown fields: ${unknown.join(", ")}.`);
+    const project = loadProject(req.params.project_id);
+    if (!project.analysis?.result) throw inputError("Analyze the artwork first; corrections apply to an existing analysis.", 409);
+    const before = project.analysis.result;
+    const semantic: any = Object.fromEntries(SEMANTIC_ANALYSIS_KEYS.filter(key => before[key] !== undefined).map(key => [key, before[key]]));
+    Object.assign(semantic, body.changes);
+    const issues = visionAnalysisIssues(semantic), warnings = regionLabelWarnings(semantic);
+    const previousLabels = new Set((before.regions || []).map((region: any) => region.label));
+    const nextLabels = [...(semantic.focal_regions || []), ...(semantic.action_regions || [])].map((region: any) => String(region.label));
+    const report = { issues, warnings, new_labels: nextLabels.filter(label => !previousLabels.has(label)) };
+    if (issues.length) return res.status(body.dry_run === true || req.query.dry_run === "1" ? 200 : 422).json({ detail: `The analysis was not changed: ${issues.join("; ")}`, ...report, saved: false });
+    if (body.dry_run === true || req.query.dry_run === "1") return res.json({ ...report, saved: false });
+    if (!localEngineAvailable()) throw inputError("The local media engine is not available, so the regions cannot be refined.", 503);
+    jobStage("Refining the corrected regions");
+    const corrected = { ...before, ...semantic };
+    const candidate = { ...project, analysis: { ...project.analysis, result: corrected } };
+    await refreshLocalRegions(candidate);
+    cancelled();
+    // The regions changed under the story: keep the script recoverable, then retire what used the old regions.
+    if (project.package) project.package_history = [...(project.package_history || []), { package: project.package, saved_at: new Date().toISOString() }].slice(-12);
+    invalidate(project, "package");
+    project.analysis = { ...candidate.analysis, editor_corrections: Number(project.analysis.editor_corrections || 0) + 1, corrected_at: new Date().toISOString() };
+    saveProject(project);
+    const regions = (project.analysis.result.regions || []).map((region: any) => ({ id: region.id, label: region.label, source: region.source,
+      box: [region.x, region.y, region.width, region.height].map((value: number) => Math.round(value * 1000) / 1000), recommended_zoom_vertical: region.recommended_zoom_vertical }));
+    res.json({ ...report, saved: true, regions, project: publicProject(project) });
+  } catch (error) { next(error); }
+});
+// Numbered region boxes over the painting, for checking boxes and ids without the editor.
+app.get("/api/projects/:project_id/analysis/regions.jpg", async (req, res, next) => {
+  try {
+    const project = loadProject(req.params.project_id);
+    const regions = project.analysis?.result?.regions;
+    if (!project.image_filename || !Array.isArray(regions) || !regions.length) return res.status(404).json({ detail: "The artwork has no analysed regions yet." });
+    if (!localEngineAvailable()) throw inputError("The local media engine is not available.", 503);
+    const directory = getProjectPath(project.id);
+    const regionsFile = path.join(directory, "region-sheet.json"), output = path.join(directory, "region-sheet.jpg");
+    fs.writeFileSync(regionsFile, JSON.stringify(regions), "utf8");
+    await runLocalEngine(["region-sheet", "--input", path.join(directory, project.image_filename), "--regions", regionsFile, "--output", output]);
+    res.setHeader("Cache-Control", "no-store");
+    res.type("jpg").send(fs.readFileSync(output));
+  } catch (error) { next(error); }
+});
+// Review sheet of the current render for an operator who cannot watch it: opening frames,
+// one frame per camera beat, a motion chart and advisory numbers (never blocks an export).
+app.post("/api/projects/:project_id/proof", async (req, res, next) => {
+  try {
+    const project = loadProject(req.params.project_id);
+    const directory = getProjectPath(project.id);
+    const video = project.render?.filename ? path.join(directory, path.basename(project.render.filename)) : "";
+    if (!video || !fs.existsSync(video)) throw inputError("Render the video before asking for its proof sheet.", 409);
+    if (!localEngineAvailable()) throw inputError("The local media engine is not available.", 503);
+    // A single painting: the beats the renderer used. A reel's camera-plan.json holds only its first painting.
+    let beats: any[] = project.package?.visual_beats || [];
+    try {
+      const plan = JSON.parse(fs.readFileSync(path.join(directory, "camera-plan.json"), "utf8"));
+      if (!project.reel?.paintings?.length && Array.isArray(plan.beats)) beats = plan.beats;
+    } catch {}
+    jobStage("Building the proof sheet");
+    const requestFile = path.join(directory, "proof-request.json"), output = path.join(directory, "proof.png");
+    fs.writeFileSync(requestFile, JSON.stringify({ beats: beats.map((beat: any) => ({ start_seconds: beat.start_seconds, end_seconds: beat.end_seconds,
+      narrative_role: beat.narrative_role ?? null, narration_excerpt: beat.narration_excerpt ?? null, focus_label: beat.focus_label ?? null, transition: beat.transition ?? null })) }), "utf8");
+    const result = await runLocalEngine(["proof-sheet", "--input", video, "--request", requestFile, "--output", output]);
+    cancelled();
+    const report = { ...result, output: undefined, render_id: project.render.render_id ?? null, profile: project.render.profile ?? null,
+      sheet: `/api/projects/${project.id}/proof.png`, created_at: new Date().toISOString() };
+    fs.writeFileSync(path.join(directory, "proof.json"), JSON.stringify(report, null, 2), "utf8");
+    res.json(report);
+  } catch (error) { next(error); }
+});
+app.get("/api/projects/:project_id/proof.png", (req, res, next) => {
+  try {
+    const project = loadProject(req.params.project_id);
+    const file = path.join(getProjectPath(project.id), "proof.png");
+    if (!fs.existsSync(file)) return res.status(404).json({ detail: "No proof sheet yet. POST /proof first." });
+    res.setHeader("Cache-Control", "no-store");
+    res.type("png").send(fs.readFileSync(file));
+  } catch (error) { next(error); }
+});
 app.post("/api/projects/:project_id/research", async (req, res, next) => {
-  try { res.json(await researchProject(req.params.project_id, req.query || {}, { geminiApiKey: (req as any).geminiApiKey, groqApiKey: (req as any).groqApiKey })); } catch (error) { next(error); }
+  try {
+    // An editor (or the operator) may send the visual analysis in the body instead of asking a vision model.
+    const analysis = req.body && typeof req.body === "object" && !Array.isArray(req.body) && "analysis" in req.body ? req.body.analysis : undefined;
+    res.json(await researchProject(req.params.project_id, { ...(req.query || {}), analysis }, { geminiApiKey: (req as any).geminiApiKey, groqApiKey: (req as any).groqApiKey }));
+  } catch (error) { next(error); }
 });
 
 app.put("/api/projects/:project_id/research-sources", (req, res, next) => {
@@ -2881,9 +2989,10 @@ function buildWordEmphasisAss(project: any, width: number, height: number, optio
     return `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},Caption${position},,0,0,0,,${fade}{\\q2\\fs${phrase.fontSize.toFixed(2)}${kinetic ? pop(1) : ""}}${text}`;
   });
   if (headline) {
-    const layout = headlineLayout(headline.text, width, height, String(options.caption_size || "medium"), safeZone);
+    const layout = headlineLayout(headline.text, width, height, String(options.caption_size || "medium"), safeZone, undefined, headline.kicker);
     const text = layout.lines.map((line: any) => assSafeText(line.text)).join("\\N");
     const from = (HEADLINE_STYLE.fromScale * 100).toFixed(1);
+    if (layout.kicker) events.push(`Dialogue: 2,${formatAssTimestamp(headline.start)},${formatAssTimestamp(headline.end)},Headline,,0,0,0,,{\\an8\\pos(${layout.centerX.toFixed(1)},${layout.kicker.top.toFixed(1)})\\q2\\fs${layout.kicker.fontSize.toFixed(2)}\\fsp${layout.kicker.spacing.toFixed(2)}\\c${KICKER_STYLE.assColor}\\fad(${HEADLINE_STYLE.fadeInMs},${HEADLINE_STYLE.fadeOutMs})}${assSafeText(layout.kicker.text)}`);
     events.push(`Dialogue: 2,${formatAssTimestamp(headline.start)},${formatAssTimestamp(headline.end)},Headline,,0,0,0,,{\\an8\\pos(${layout.centerX.toFixed(1)},${layout.top.toFixed(1)})\\q2\\fs${layout.fontSize.toFixed(2)}\\fad(${HEADLINE_STYLE.fadeInMs},${HEADLINE_STYLE.fadeOutMs})\\fscx${from}\\fscy${from}\\t(0,${HEADLINE_STYLE.popMs},\\fscx100\\fscy100)}${text}`);
   }
   if (!burnCaptions) return header + events.join("\n") + "\n";
@@ -3040,7 +3149,7 @@ async function generateCaptionsHelper(project: any, options: any = {}) {
         } else if (usesNarrativeCamera(syncMode, project.package)) {
           try {
             project.package.visual_beats = alignNarrativeCamera(project.package.story.narrative_beats, alignment.words || [], project.analysis?.result?.regions || [], alignedDuration, project.format, project.editing_settings?.camera_pacing,
-              fullViewShare(project.analysis?.result?.image_dimensions, project.format));
+              fullViewShare(project.analysis?.result?.image_dimensions, project.format), { challenge: challengeCamera(project) });
             project.package.visual_beats = applyWholeReveal(project.package.visual_beats, project).beats;
             project.editorial_source_beats = project.package.visual_beats.map((beat: any) => ({ ...beat }));
             project.editing_report = { ...preservedEditingReport(project.package.visual_beats, "hybrid"), planner: "evidence-narrative-word-alignment-v1" };

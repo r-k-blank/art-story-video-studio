@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { CHANNEL_FORMATS, formatAvailability, formatBlock, formatIssues, nextRotatedFormat, registerChannelFormatApi, resolveFormat, verifiedDetails } from "../channel-formats.js";
+import { CHANNEL_FORMATS, challengeCamera, namesTarget, formatAvailability, formatBlock, formatIssues, nextRotatedFormat, registerChannelFormatApi, resolveFormat, verifiedDetails } from "../channel-formats.js";
 import { episodeBlock, episodeIssues, evidenceContent, registerSeriesApi, seriesIssues } from "../story-series.js";
 import { buildEvidencePack } from "../evidence-pack.js";
 import { imageContext } from "../story-api.js";
@@ -23,7 +23,7 @@ function pack(options: { facts?: boolean; detail?: boolean; regions?: number } =
     observations: [claim("obs-1", "observation", ["region-1"], "observed"), claim("obs-2", "observation", ["region-2"], "observed"), claim("obs-3", "observation", ["region-3"], "observed")] };
 }
 const brief = (family: string, region = "region-1", families = [family, "contrast", "relationship"]) => ({ central_question: "Who is she writing to?", recommended_id: "hook-1",
-  hooks: families.map((value, index) => ({ id: `hook-${index + 1}`, family: value, opening_region_id: index ? "region-1" : region })) });
+  hooks: families.map((value, index) => ({ id: `hook-${index + 1}`, family: value, opening_region_id: index ? "region-1" : region, text: "Find the letter in her hand." })) });
 
 test("a format is available only when the evidence supports it", () => {
   assert.equal(formatAvailability(format("story_behind"), pack()).available, true);
@@ -43,6 +43,11 @@ test("the brief follows the format: recommended family, a verified detail for Sp
   assert.match(formatIssues(brief("contrast", "region-1", ["contrast", "detail_reveal", "relationship"]), format("look_closer"), pack())[0], /detail_reveal hook/);
   assert.match(formatIssues(brief("viewer_challenge", "region-1"), format("spot_it"), pack())[0], /observation confirms/);
   assert.deepEqual(formatIssues(brief("viewer_challenge", "region-2"), format("spot_it"), pack()), []);
+  const vague = { ...brief("viewer_challenge", "region-2"), hooks: [{ id: "hook-1", family: "viewer_challenge", opening_region_id: "region-2", text: "Something is hidden here. Can you find it?" }] };
+  assert.match(formatIssues(vague, format("spot_it"), pack()).join(" "), /tell the viewer what to look for.*letter in her hand/);
+  assert.equal(namesTarget("A man is banging his head against a brick wall. Find him.", { label: "Man banging his head against a brick wall" }), true);
+  assert.equal(namesTarget("Find the man in this crowd.", { label: "Man banging his head against a brick wall" }), false, "a person word alone is too vague");
+  assert.equal(namesTarget("Mary and Joseph are somewhere in this crowd. Can you find them?", { label: "Mary on the donkey" }), true);
   const fallbackIssues = formatIssues(brief("detail_reveal", "region-1", ["detail_reveal", "viewer_challenge", "contrast"]), format("spot_it"), pack({ detail: false }));
   assert.ok(fallbackIssues.some(issue => /no hook may challenge/.test(issue)));
   const block = formatBlock(format("spot_it"), formatAvailability(format("spot_it"), pack()));
@@ -180,4 +185,16 @@ test("planned episodes become linked child projects with the same evidence, and 
     assert.equal((await http.call(`/api/projects/${created.body.children[0]}/series/plan`, "POST", { count: 2 })).status, 409, "a series is planned from the original project");
     assert.equal((await http.call(`/api/projects/${parentId}/series/create`, "POST", { plan_id: "old" })).status, 409);
   } finally { await http.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the challenge camera is used only for a Spot it hook that asks the viewer to find its opening region", () => {
+  const hooks = [{ id: "hook-1", family: "viewer_challenge", opening_region_id: "region-9" }, { id: "hook-2", family: "detail_reveal", opening_region_id: "region-9" }];
+  const project = (format: string | null, hookId: string, opening = "region-9"): any => ({
+    story_format: format ? { version: 1, mode: "fixed", format_id: format } : undefined, story: { brief: { hooks } },
+    package: { story: { hook_id: hookId, narrative_beats: [{ role: "hook", region_id: opening }] } } });
+  assert.equal(challengeCamera(project("spot_it", "hook-1")), true);
+  assert.equal(challengeCamera(project("spot_it", "hook-2")), false, "an observation hook opens on its subject");
+  assert.equal(challengeCamera(project("look_closer", "hook-1")), false);
+  assert.equal(challengeCamera(project(null, "hook-1")), false);
+  assert.equal(challengeCamera(project("spot_it", "hook-1", "region-3")), false, "the search frame needs the hook's own region");
 });

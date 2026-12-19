@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { activeLayers, indicatorEnvelope, labelBox, loupeGeometry, polylinePrefix, ringGeometry, splitState } from "../app/static/visual-layers.js";
+import { DIM_STYLE, activeLayers, dimAmount, indicatorEnvelope, labelBox, loupeGeometry, polylinePrefix, ringGeometry, splitState, timerGeometry, timerState } from "../app/static/visual-layers.js";
 import { ensureVisualLayers, labelIssues, normalizeVisualLayers, rendererLayers, resolveVisual, validateVisualSettings, visualLayersDocument } from "../visual-language.js";
 import { applyShortsDraft, shortsPresetPresentation } from "../shorts-preset.js";
 import { retentionLint } from "../retention-lint.js";
@@ -77,6 +77,28 @@ test("engine results are checked before use", () => {
   assert.deepEqual([overlapping.indicators, overlapping.splits], [[], []]);
 });
 
+test("the Spot it search timer drains like the engine's and stays inside the search window", () => {
+  // Same literals as test_timer_state_and_geometry_match_the_preview.
+  const timer = { start_seconds: 1, end_seconds: 3 };
+  assert.equal(timerState(timer, .99), null);
+  assert.equal(timerState(timer, 3), null);
+  const early = timerState(timer, 1.1)!;
+  assert.ok(Math.abs(early.remaining - .95) < 1e-9 && Math.abs(early.alpha - .5) < 1e-9);
+  assert.deepEqual([timerState(timer, 2)!.remaining, timerState(timer, 2)!.alpha], [.5, 1]);
+  const bar = timerGeometry(1080, 1920, .26);
+  assert.equal(bar.thickness, 10);
+  assert.ok(Math.abs(bar.x0 - 242.6) < 1e-9 && Math.abs(bar.x1 - 837.4) < 1e-9 && Math.abs(bar.y - 504.2) < 1e-9);
+  assert.deepEqual(activeLayers({ timers: [{ ...timer, top: .26 }] }, 2).timers.length, 1);
+  const searching = project({ package: { visual_beats: [{ start_seconds: 0, end_seconds: 3, x: .5, y: .5, zoom: 1, challenge: "search" }], claims_used: [] } });
+  const kept = normalizeVisualLayers({ timers: [{ id: "timer-0123456789ab", start_seconds: 1, end_seconds: 3, top: .26 },
+    { id: "timer-1123456789ab", start_seconds: 4, end_seconds: 6, top: .26 }] }, searching);
+  assert.deepEqual(kept.timers.map((item: any) => item.id), ["timer-0123456789ab"], "a timer outside the search window is dropped");
+  assert.deepEqual(normalizeVisualLayers({ timers: [{ id: "timer-0123456789ab", start_seconds: 1, end_seconds: 3, top: .26 }] }, project()).timers, []);
+  const layers = { indicators: [], splits: [], timers: kept.timers };
+  assert.deepEqual((rendererLayers(searching, layers) as any).visual_timers, kept.timers);
+  assert.deepEqual((rendererLayers({ ...searching, presentation: { visual: { version: 1, indicators: "off", split_screen: "auto", parallax: "off", disabled: [] } } }, layers) as any).visual_timers, []);
+});
+
 test("layers are planned once for the current camera and voice and planned again after a change", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "layers-"));
   try {
@@ -101,6 +123,10 @@ test("layers are planned once for the current camera and voice and planned again
     assert.equal(renderer.visual_indicators.length, 1);
     assert.deepEqual(renderer.visual_regions.map((region: any) => region.id), ["region-2"]);
     assert.ok(visualLayersDocument(p, directory, { start: 0, end: 3, text: "Who waits at the door?" }).document.headline.bottom > .1);
+    // A Spot it search window reaches the planner only when there is one, so other projects hash as before.
+    assert.equal("challenge" in visualLayersDocument(p, directory, null).document, false);
+    const searching: any = { ...p, package: { ...p.package, visual_beats: [{ ...p.package.visual_beats[0], start_seconds: 0, end_seconds: 2.6, challenge: "search" }] } };
+    assert.deepEqual(visualLayersDocument(searching, directory, null).document.challenge, [[0, 2.6]]);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -146,4 +172,20 @@ test("parallax moves only wide, quiet shots and uses the pinned Apache-2.0 depth
     assert.equal(calls, 2, "a new image gets a new map");
     await assert.rejects(ensureDepthMap({ id: "p", image_filename: "image.png" }, "c".repeat(64), { ...deps, runEngine: async () => ({ model: { revision: "other" } }) }), /pinned revision/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("the lantern is opt-in, mirrors the renderer's falloff and reaches the renderer only with indicators", () => {
+  // The same literals as engine/tests/test_visual_layers.py (DIM_STRENGTH, DIM_FEATHER, dim_amount).
+  assert.equal(DIM_STYLE.strength, .55); assert.equal(DIM_STYLE.feather, .6);
+  for (const [distance, expected] of [[.5, 0], [1, 0], [1.15, .15625], [1.3, .5], [1.6, 1], [3, 1]])
+    assert.ok(Math.abs(dimAmount(distance) - expected) < 1e-12, `${distance}`);
+  const base = { version: 1, indicators: "auto", split_screen: "off", parallax: "off", disabled: [] };
+  assert.ok(!("dim" in validateVisualSettings(base)), "absent stays absent");
+  assert.equal(validateVisualSettings({ ...base, dim: "auto" }).dim, "auto");
+  assert.throws(() => validateVisualSettings({ ...base, dim: "always" }), /lantern/);
+  const layers = { indicators: [{ id: "ind-0123456789ab", kind: "ring", region_id: "region-1", start_seconds: 2, end_seconds: 4 }], splits: [], timers: [] };
+  const project = (visual: any) => ({ presentation: { visual }, analysis: { result: { regions: [{ id: "region-1", x: .1, y: .1, width: .2, height: .2 }] } } });
+  assert.equal(rendererLayers(project({ ...base, dim: "auto" }), layers).visual_dim, .55);
+  assert.ok(!("visual_dim" in rendererLayers(project(base), layers)));
+  assert.ok(!("visual_dim" in rendererLayers(project({ ...base, indicators: "off", dim: "auto" }), layers)));
 });

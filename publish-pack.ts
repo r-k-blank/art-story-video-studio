@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { fingerprint } from "./studio-core.js";
 import { headlineIssues } from "./shorts-preset.js";
+import { resolveFormat } from "./channel-formats.js";
 
 export const PUBLISH_PACK_VERSION = 1;
 export const COVER_TEXT_LIMITS = { minWords: 1, maxWords: 5, maxCharacters: 32 } as const;
@@ -73,6 +74,23 @@ export function platformCopy(metadata: any) {
         ...(tags.length > PLATFORM_LIMITS.tiktok.hashtags ? [`Use at most ${PLATFORM_LIMITS.tiktok.hashtags} hashtags.`] : [])] },
   ];
   return result.map(entry => ({ ...entry, label: PLATFORMS.find(item => item.id === entry.platform)!.label, ready: !entry.issues.length }));
+}
+
+/** A comment to pin under a "Spot it" challenge, derived from its hook without
+ * an AI request: it invites viewers to say how fast they found the detail, so
+ * the challenge continues in the comments instead of a spoken call to action
+ * (which would break the loop ending). Null for every other project. */
+export function pinnedComment(project: any): string | null {
+  if (resolveFormat(project)?.id !== "spot_it") return null;
+  const hookId = project?.package?.story?.hook_id, hooks = project?.story?.brief?.hooks;
+  const hook = Array.isArray(hooks) ? hooks.find((item: any) => item?.id === hookId) : null;
+  if (hook?.family !== "viewer_challenge" || typeof hook.text !== "string") return null;
+  const sentence = hook.text.trim().split(/(?<=[.!?])\s+/u)[0].replace(/[.!?]+$/u, "").trim();
+  const target = sentence.match(/^(?:can you |try to |now )?(?:find|spot)\s+(.+)$/iu)?.[1]?.trim();
+  if (target && Array.from(target).length <= 80) return `How fast did you find ${target}? Reply with your time in seconds.`;
+  const region = (project?.analysis?.result?.regions || []).find((item: any) => item?.id === hook.opening_region_id);
+  const label = String(region?.label || "").trim().toLowerCase();
+  return label && Array.from(label).length <= 60 ? `How fast did you spot the ${label}? Reply with your time in seconds.` : null;
 }
 
 /** Search coherence (one keyword spoken, written on screen, in the copy and tags). Advisory only. */
@@ -220,13 +238,14 @@ export async function writeZip(output: string, entries: ZipEntry[], options: { s
   return { bytes: offset, entries: report };
 }
 
-export function packEntries(project: any, input: { directory: string; covers: any | null; copy: ReturnType<typeof platformCopy>; checklist: ChecklistItem[]; manifest: any }): ZipEntry[] {
+export function packEntries(project: any, input: { directory: string; covers: any | null; copy: ReturnType<typeof platformCopy>; checklist: ChecklistItem[]; manifest: any; pinnedComment?: string | null }): ZipEntry[] {
   const slug = packSlug(project), dir = input.directory;
   const entries: ZipEntry[] = [{ name: `${slug}.mp4`, file: path.join(dir, "final.mp4") }];
   if (project?.captions && fs.existsSync(path.join(dir, "captions.srt"))) entries.push({ name: `${slug}.srt`, file: path.join(dir, "captions.srt") });
   for (const candidate of input.covers?.candidates || []) for (const filename of [candidate.filename, candidate.text_filename].filter(Boolean))
     entries.push({ name: `covers/${filename}`, file: path.join(dir, filename) });
   for (const entry of input.copy) entries.push({ name: `copy/${PLATFORMS.find(item => item.id === entry.platform)!.file}`, data: Buffer.from(entry.text, "utf8") });
+  if (input.pinnedComment) entries.push({ name: "copy/pinned-comment.txt", data: Buffer.from(`PINNED COMMENT\n${input.pinnedComment}\n`, "utf8") });
   entries.push({ name: "CHECKLIST.txt", data: Buffer.from(checklistText(project, input.checklist), "utf8") });
   entries.push({ name: "pack.json", build: written => Buffer.from(JSON.stringify({ ...input.manifest, files: written }, null, 2), "utf8") });
   return entries;

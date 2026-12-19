@@ -13,7 +13,11 @@ export type ShortsSettings = {
   headline: { mode: HeadlineMode; text: string | null };
   captions: { emphasis: boolean };
   whole_painting: { reveal: boolean; backdrop: WholeBackdrop };
+  /** Series badge ("FIND IT · #4"), drawn as a small kicker line above the
+   * headline. Absent = no badge, and every output stays as before. */
+  badge?: SeriesBadge;
 };
+export type SeriesBadge = { text: string; episode: number | null };
 
 export const HEADLINE_LIMITS = { minWords: 2, maxWords: 8, maxCharacters: 48 } as const;
 const CLICKBAIT = /\b(you won'?t believe|mind[- ]?blowing|jaw[- ]?dropping|shocking|insane|must see|gone wrong)\b/i;
@@ -36,6 +40,19 @@ export function headlineIssues(value: unknown, options: { limits?: { minWords: n
   return issues;
 }
 
+export const BADGE_LIMITS = { maxWords: 3, maxCharacters: 18, maxEpisode: 999 } as const;
+/** Faults in a series badge: a short series name, letters and digits only. */
+export function badgeIssues(text: unknown): string[] {
+  if (typeof text !== "string" || !text.trim()) return ["Write the series badge as text."];
+  const value = text.trim(), issues: string[] = [];
+  if (value.split(/\s+/u).length > BADGE_LIMITS.maxWords || Array.from(value).length > BADGE_LIMITS.maxCharacters)
+    issues.push(`Keep the series badge to ${BADGE_LIMITS.maxWords} words and ${BADGE_LIMITS.maxCharacters} characters.`);
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} &'’-]*$/u.test(value)) issues.push("Use only letters, digits, spaces, apostrophes, hyphens and & in the series badge.");
+  return issues;
+}
+/** The kicker line drawn above the headline, e.g. "FIND IT · #4". */
+export const badgeText = (badge: SeriesBadge) => `${badge.text.toLocaleUpperCase("en")}${badge.episode ? ` · #${badge.episode}` : ""}`;
+
 const DISABLED: ShortsSettings = { version: SHORTS_PRESET_VERSION, enabled: false, headline: { mode: "off", text: null },
   captions: { emphasis: false }, whole_painting: { reveal: false, backdrop: "blurred" } };
 const strictObject = (value: any, keys: string[], message: string) => {
@@ -44,7 +61,7 @@ const strictObject = (value: any, keys: string[], message: string) => {
 };
 
 export function validateShortsSettings(value: any): ShortsSettings {
-  strictObject(value, ["version", "enabled", "headline", "captions", "whole_painting"], "The Shorts preset has unsupported fields.");
+  strictObject(value, ["version", "enabled", "headline", "captions", "whole_painting", "badge"], "The Shorts preset has unsupported fields.");
   if (value.version !== undefined && value.version !== SHORTS_PRESET_VERSION) throw inputError("This Shorts preset version is not supported.");
   if (typeof value.enabled !== "boolean") throw inputError("Choose whether the Shorts preset is enabled.");
   const headline = strictObject(value.headline ?? { mode: "off", text: null }, ["mode", "text"], "The headline settings have unsupported fields.");
@@ -59,8 +76,17 @@ export function validateShortsSettings(value: any): ShortsSettings {
   if (typeof captions.emphasis !== "boolean") throw inputError("Choose whether captions emphasise key words.");
   const whole = strictObject(value.whole_painting ?? { reveal: false, backdrop: "blurred" }, ["reveal", "backdrop"], "The whole-painting settings have unsupported fields.");
   if (typeof whole.reveal !== "boolean" || !WHOLE_BACKDROPS.includes(whole.backdrop ?? "blurred")) throw inputError("Choose whether to reveal the whole painting and a blurred or matte backdrop.");
-  return { version: SHORTS_PRESET_VERSION, enabled: value.enabled, headline: { mode: headline.mode, text },
+  const result: ShortsSettings = { version: SHORTS_PRESET_VERSION, enabled: value.enabled, headline: { mode: headline.mode, text },
     captions: { emphasis: captions.emphasis }, whole_painting: { reveal: whole.reveal, backdrop: whole.backdrop ?? "blurred" } };
+  if (value.badge !== undefined && value.badge !== null) {
+    const badge = strictObject(value.badge, ["text", "episode"], "The series badge has unsupported fields.");
+    const issues = badgeIssues(badge.text);
+    if (issues.length) throw inputError(issues.join(" "));
+    const episode = badge.episode ?? null;
+    if (episode !== null && !(Number.isInteger(episode) && episode >= 1 && episode <= BADGE_LIMITS.maxEpisode)) throw inputError(`The episode number is a whole number from 1 to ${BADGE_LIMITS.maxEpisode}.`);
+    result.badge = { text: String(badge.text).trim(), episode };
+  }
+  return result;
 }
 
 /** Saved settings, or the disabled preset for projects created before it existed. */
@@ -125,6 +151,10 @@ export function resolveHeadline(project: any, passages: { role: string; start: n
     const turn = passages.find(passage => passage.role === "turn")?.start;
     end = Number.isFinite(turn) && turn! > end ? turn! : Math.max(end, duration * .4);
   }
-  return { text, mode: settings.headline.mode, start: 0, end: Math.round(Math.min(duration, end) * 100) / 100,
-    source: settings.headline.text ? "editor" as const : "publishing-title" as const };
+  const result: { text: string; mode: HeadlineMode; start: number; end: number; source: "editor" | "publishing-title"; kicker?: string } = {
+    text, mode: settings.headline.mode, start: 0, end: Math.round(Math.min(duration, end) * 100) / 100,
+    source: settings.headline.text ? "editor" : "publishing-title" };
+  // The series badge rides with the headline (same window and fade); without a headline there is no badge.
+  if (settings.badge) result.kicker = badgeText(settings.badge);
+  return result;
 }

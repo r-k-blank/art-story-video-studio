@@ -574,6 +574,87 @@ def _apply_spotlights(
     return np.clip(np.rint(result), 0, 255).astype(np.uint8)
 
 
+# Anamorphic view (mirrors app/static/anamorphic.js; pinned by the same literals in
+# both suites): a beat with `anamorphic: {angle_deg, factor}` shows the painting
+# compressed along one axis about the beat's target, as seen from a grazing angle.
+ANAMORPHIC = {"min_factor": .12, "max_factor": .9, "rise_share": .6, "min_rise_seconds": .6,
+              "release_seconds": .5, "release_share": .2, "min_beat_seconds": 1.5, "max_zoom": 4.0, "wall_rgb": (20, 22, 24)}
+
+
+def normalize_anamorphic(value: Any) -> dict[str, float] | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        factor, angle = float(value.get("factor")), float(value.get("angle_deg"))
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(factor) and math.isfinite(angle)) or not ANAMORPHIC["min_factor"] <= factor <= ANAMORPHIC["max_factor"]:
+        return None
+    folded = ((angle + 90) % 180 + 180) % 180 - 90
+    result: dict[str, float] = {"angle_deg": round(folded, 2) + 0.0, "factor": round(factor, 3)}
+    if value.get("zoom") is not None:
+        try:
+            zoom = float(value.get("zoom"))
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(zoom) or not 1 <= zoom <= ANAMORPHIC["max_zoom"]:
+            return None
+        result["zoom"] = round(zoom, 3)
+    return result
+
+
+def anamorphic_turn(beat: dict[str, Any], time: float) -> float | None:
+    setting = normalize_anamorphic(beat.get("anamorphic")) if isinstance(beat, dict) else None
+    try:
+        start, end = float(beat.get("start_seconds")), float(beat.get("end_seconds"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if setting is None or end - start < ANAMORPHIC["min_beat_seconds"] or not start <= time < end:
+        return None
+    duration = end - start
+    release = min(ANAMORPHIC["release_seconds"], duration * ANAMORPHIC["release_share"])
+    rise = min(duration - release, max(ANAMORPHIC["min_rise_seconds"], duration * ANAMORPHIC["rise_share"]))
+    return _minimum_jerk((time - start) / rise) * (1 - _minimum_jerk((time - (end - release)) / release))
+
+
+def anamorphic_scale(beat: dict[str, Any], time: float) -> float | None:
+    turn = anamorphic_turn(beat, time)
+    return None if turn is None else 1 + (normalize_anamorphic(beat.get("anamorphic"))["factor"] - 1) * turn
+
+
+def anamorphic_camera(view: dict[str, Any], center: tuple[float, float], zoom: float) -> tuple[float, float, float]:
+    """The camera while the painting turns (normalised centre, zoom); mirrors anamorphicCamera."""
+    t, target = float(view["turn"]), float(view.get("zoom") or zoom)
+    return (center[0] + (view["pivot"][0] - center[0]) * t, center[1] + (view["pivot"][1] - center[1]) * t,
+            math.exp(math.log(zoom) + (math.log(target) - math.log(zoom)) * t))
+
+
+def anamorphic_at(beats: list[Any], time: float) -> dict[str, Any] | None:
+    for beat in beats or []:
+        turn = anamorphic_turn(beat, time)
+        if turn is None:
+            continue
+        setting = normalize_anamorphic(beat.get("anamorphic"))
+        x = float(beat.get("x") or .5)
+        y = float(beat.get("y") or .5)
+        return {"pivot": (_clamp(x, 0, 1), _clamp(y, 0, 1)), "angle_deg": setting["angle_deg"],
+                "scale": 1 + (setting["factor"] - 1) * turn, "turn": turn, "zoom": setting.get("zoom")}
+    return None
+
+
+def anamorphic_affine(matrix: np.ndarray, source_w: int, source_h: int, view: dict[str, Any]) -> np.ndarray:
+    """Output-to-source affine of the turned painting: the camera maps output pixels
+    into the compressed painting, which is then expanded back about the pivot."""
+    theta = math.radians(float(view["angle_deg"]))
+    c, s = math.cos(theta), math.sin(theta)
+    rotation = np.array([[c, -s], [s, c]], dtype=np.float64)
+    expand = rotation @ np.diag([1.0 / float(view["scale"]), 1.0]) @ rotation.T
+    pivot = np.array([view["pivot"][0] * source_w, view["pivot"][1] * source_h], dtype=np.float64)
+    linear = expand @ matrix[:, :2]
+    offset = expand @ (matrix[:, 2] - pivot) + pivot
+    return np.hstack([linear, offset[:, None]])
+
+
 def _base_view(source_w: int, source_h: int, width: int, height: int) -> tuple[float, float]:
     """Source width and height that zoom 1 shows (the cover fit of the output)."""
     target_aspect = width / height
@@ -620,8 +701,26 @@ def camera_frame_drawer(image: np.ndarray, plan: dict[str, Any], width: int, hei
     affine = camera_affine_function(source_w, source_h, width, height, whole_requested)
     cache: dict[str, np.ndarray] = {}
 
-    def draw(center_x: float, center_y: float, zoom: float) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    def draw(center_x: float, center_y: float, zoom: float, view: dict[str, Any] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         matrix, whole = affine(center_x, center_y, zoom)
+        if view is not None and not whole:
+            # The painting turned away from the viewer, on a plain dark wall. The camera
+            # leaves its edge clamp and moves onto the pivot as the painting turns.
+            half_w, half_h = (width - 1) * matrix[0, 0] / 2, (height - 1) * matrix[1, 1] / 2
+            clamped = ((matrix[0, 2] + half_w) / source_w, (matrix[1, 2] + half_h) / source_h)
+            x, y, z = anamorphic_camera(view, clamped, zoom)
+            sx, sy = base_w / z / width, base_h / z / height
+            camera = np.array([[sx, 0., x * source_w - (width - 1) * sx / 2], [0., sy, y * source_h - (height - 1) * sy / 2]], dtype=np.float64)
+            turned = anamorphic_affine(camera, source_w, source_h, view)
+            if "coverage" not in cache:
+                cache["coverage"] = np.full((source_h, source_w), 255, dtype=np.uint8)
+            painting = cv2.warpAffine(image, turned, (width, height), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+            coverage = cv2.warpAffine(cache["coverage"], turned, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                      borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32) / 255.0
+            wall = np.array(ANAMORPHIC["wall_rgb"][::-1], dtype=np.float32)
+            alpha = coverage[:, :, None]
+            frame = np.clip(np.rint(painting.astype(np.float32) * alpha + wall * (1.0 - alpha)), 0, 255).astype(np.uint8)
+            return frame, turned, coverage
         if not whole:
             frame = cv2.warpAffine(image, matrix, (width, height), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
             return frame, matrix, None
@@ -714,6 +813,11 @@ def render_camera(
     error_reader.start()
     exposed_frames = 0
     whole_frames = 0
+    anamorphic_frames = 0
+    plan_beats = [beat for beat in plan.get("beats") or [] if isinstance(beat, dict)]
+    turning = any(normalize_anamorphic(beat.get("anamorphic")) for beat in plan_beats)
+    from .channel_view import ChannelView
+    channel_view = ChannelView(plan_beats, width, height)
     last_progress = 0.0
     total_frames = len(camera_path) + round(outro_duration * fps)
     def progress(frame: int, phase: str) -> None:
@@ -726,7 +830,17 @@ def render_camera(
         assert process.stdin is not None
         last_frame: np.ndarray | None = None
         for frame_index, (center_x, center_y, zoom) in enumerate(camera_path):
-            frame, matrix, coverage = draw(float(center_x), float(center_y), float(zoom))
+            now = frame_index / fps
+            view = anamorphic_at(plan_beats, now) if turning else None
+            frame, matrix, coverage = draw(float(center_x), float(center_y), float(zoom), view)
+            if view is not None and coverage is not None:
+                # The turned painting shows the wall by design; layers, parallax and
+                # spotlights are planned on the facing painting, so none is drawn here.
+                anamorphic_frames += 1
+                process.stdin.write(frame.tobytes())
+                last_frame = frame
+                progress(frame_index + 1, "Rendering camera")
+                continue
             if coverage is None:
                 sx, sy = matrix[0, 0], matrix[1, 1]
                 left, top = matrix[0, 2], matrix[1, 2]
@@ -737,11 +851,12 @@ def render_camera(
             else:
                 # A whole-painting frame shows the backdrop by design.
                 whole_frames += 1
-            now = frame_index / fps
             if effects:
                 frame = _apply_spotlights(frame, matrix, effects, effect_masks, now, coverage)
             if parallax:
                 frame = parallax.apply(frame, matrix, now)
+            if channel_view:
+                frame = channel_view.apply(frame, now)
             if painter:
                 layers_started = time.monotonic()
                 frame = painter.apply(frame, matrix, now)
@@ -828,6 +943,8 @@ def render_camera(
         "visual_effects": len(effects),
         "visual_effects_engine": "smooth-selective-color-v2",
         "parallax": parallax.report(),
+        "anamorphic_frames": anamorphic_frames,
+        "channel_view_frames": channel_view.frames,
         "visual_layers": {"engine": "visual-layers-v1", "indicators": len(painter.indicators), "splits": len(painter.splits),
                           "frames": painter.drawn_frames, "render_seconds": round(layers_seconds, 2)},
         "outro_seconds": outro_duration,

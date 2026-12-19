@@ -13,6 +13,7 @@ from .editorial_planner import plan_edit
 from .image_analysis import analyze_image
 from .music_analysis import analyze_music
 from .object_segmentation import build_effect_review_sheet, segment_object
+from .operator_sheets import proof_sheet, region_sheet
 from .visual_layers import plan_visual_layers
 
 
@@ -75,6 +76,16 @@ def main() -> int:
     review_parser.add_argument("--request", required=True)
     review_parser.add_argument("--output", required=True)
 
+    regions_parser = subparsers.add_parser("region-sheet")
+    regions_parser.add_argument("--input", required=True)
+    regions_parser.add_argument("--regions", required=True)
+    regions_parser.add_argument("--output", required=True)
+
+    proof_parser = subparsers.add_parser("proof-sheet")
+    proof_parser.add_argument("--input", required=True)
+    proof_parser.add_argument("--request", required=True)
+    proof_parser.add_argument("--output", required=True)
+
     args = parser.parse_args()
     try:
         if args.command == "analyze-image":
@@ -105,6 +116,10 @@ def main() -> int:
             result = estimate_depth(args.input, args.output, args.models_dir)
         elif args.command == "analyze-music":
             result = analyze_music(args.input, ffmpeg=args.ffmpeg)
+        elif args.command == "proof-sheet":
+            result = proof_sheet(args.input, json.loads(Path(args.request).read_text(encoding="utf-8")), args.output)
+        elif args.command == "region-sheet":
+            result = region_sheet(args.input, json.loads(Path(args.regions).read_text(encoding="utf-8")), args.output)
         elif args.command == "plan-visual-layers":
             result = plan_visual_layers(json.loads(Path(args.input).read_text(encoding="utf-8")))
         else:

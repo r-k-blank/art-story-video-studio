@@ -1,5 +1,7 @@
 let captionLayout;
 const captionLayoutReady = import('/static/caption-layout.js').then((module) => { captionLayout = module; });
+let anamorphicView = null;
+import('/static/anamorphic.js').then((module) => { anamorphicView = module; }).catch(() => {});
 let visualLayers, beatSync;
 import('/static/beat-sync.js').then((module) => { beatSync = module; });
 // Artist reels: the preview cuts between paintings on the frames the export does.
@@ -1836,7 +1838,7 @@ function drawPreviewHeadline(ctx, canvas, timeSec, isVertical) {
   const visible = captionLayout?.headlineAt(headline, timeSec);
   if (!visible) return;
   const baseWidth = isVertical ? 1080 : 1920, scale = canvas.width / baseWidth;
-  const layout = captionLayout.headlineLayout(headline.text, baseWidth, isVertical ? 1920 : 1080, $('#caption-size')?.value || 'medium', state.project?.presentation?.captions?.safe_zone);
+  const layout = captionLayout.headlineLayout(headline.text, baseWidth, isVertical ? 1920 : 1080, $('#caption-size')?.value || 'medium', state.project?.presentation?.captions?.safe_zone, undefined, headline.kicker);
   const fontSize = layout.fontSize * scale, top = layout.top * scale, centerX = canvas.width / 2;
   ctx.save();
   ctx.globalAlpha = visible.opacity;
@@ -1848,6 +1850,14 @@ function drawPreviewHeadline(ctx, canvas, timeSec, isVertical) {
     ctx.strokeStyle = 'rgba(0,0,0,.92)'; ctx.lineWidth = 5.4 * 2 * scale; ctx.strokeText(line.text, centerX, y);
     ctx.fillStyle = '#ffffff'; ctx.fillText(line.text, centerX, y);
   });
+  if (layout.kicker) {
+    // The series badge: same fade as the headline, accent colour, no pop (as burned by the export).
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `700 ${layout.kicker.fontSize * scale}px "Segoe UI", sans-serif`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${layout.kicker.spacing * scale}px`;
+    ctx.strokeStyle = 'rgba(0,0,0,.92)'; ctx.lineWidth = 5.4 * scale; ctx.strokeText(layout.kicker.text, centerX, layout.kicker.top * scale);
+    ctx.fillStyle = captionLayout.KICKER_STYLE.color; ctx.fillText(layout.kicker.text, centerX, layout.kicker.top * scale);
+  }
   ctx.restore();
 }
 
@@ -2117,8 +2127,9 @@ function paintSelectiveColor(ctx, canvas, crop, layers) {
 function drawVisualLayersPreview(ctx, canvas, img, view, timeSec) {
   const project = state.project, saved = project?.visual_layers, settings = project?.presentation?.visual || {};
   if (!visualLayers || !saved || !project.visual_layers_current) return;
-  const layers = { indicators: settings.indicators === 'auto' ? saved.indicators : [], splits: settings.split_screen === 'auto' ? saved.splits : [] };
-  const { split, indicators } = visualLayers.activeLayers(layers, timeSec);
+  const layers = { indicators: settings.indicators === 'auto' ? saved.indicators : [], splits: settings.split_screen === 'auto' ? saved.splits : [],
+    timers: settings.indicators === 'auto' ? saved.timers || [] : [] };
+  const { split, indicators, timers } = visualLayers.activeLayers(layers, timeSec);
   const regions = new Map((project.analysis?.result?.regions || []).map((region) => [region.id, region]));
   const W = canvas.width, H = canvas.height, style = visualLayers.INDICATOR_STYLE;
   const toCanvas = (x, y) => [(x * img.naturalWidth - view.left) * view.scale, (y * img.naturalHeight - view.top) * view.scale];
@@ -2137,6 +2148,30 @@ function drawVisualLayersPreview(ctx, canvas, img, view, timeSec) {
     ctx.globalAlpha = 1 - state2.offset; ctx.fillStyle = style.color;
     const line = Math.max(1, Math.round(visualLayers.SPLIT_TIMING.lineRatio * W)); ctx.fillRect(0, panelH - line / 2, W, line);
     ctx.restore(); return;
+  }
+  for (const item of timers) {
+    // The "Spot it" search timer: a track and an accent bar that drains until the answer.
+    const timer = visualLayers.timerState(item, timeSec), bar = visualLayers.timerGeometry(W, H, Number(item.top));
+    ctx.lineCap = 'round'; ctx.lineWidth = bar.thickness;
+    ctx.globalAlpha = visualLayers.TIMER_STYLE.trackAlpha * timer.alpha; ctx.strokeStyle = 'rgb(12,12,14)';
+    ctx.beginPath(); ctx.moveTo(bar.x0, bar.y); ctx.lineTo(bar.x1, bar.y); ctx.stroke();
+    const filled = bar.x0 + (bar.x1 - bar.x0) * timer.remaining;
+    if (filled > bar.x0 + .5) { ctx.globalAlpha = timer.alpha; ctx.strokeStyle = style.color; ctx.beginPath(); ctx.moveTo(bar.x0, bar.y); ctx.lineTo(filled, bar.y); ctx.stroke(); }
+  }
+  // The lantern (mirrors VisualLayerPainter._dim): darken outside the first lit indicator's ring.
+  const lit = settings.dim === 'auto' ? indicators.find((item) => visualLayers.DIM_STYLE.kinds.includes(item.kind) && regions.get(item.region_id)) : null;
+  const litEnvelope = lit && visualLayers.indicatorEnvelope(lit, timeSec);
+  if (litEnvelope) {
+    const region = regions.get(lit.region_id), dim = visualLayers.DIM_STYLE;
+    const [x0, y0] = toCanvas(region.x, region.y), [x1, y1] = toCanvas(region.x + region.width, region.y + region.height);
+    const ring = visualLayers.ringGeometry({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, W);
+    ctx.save();
+    ctx.translate(ring.cx, ring.cy); ctx.scale(Math.max(1e-6, ring.rx), Math.max(1e-6, ring.ry));
+    const gradient = ctx.createRadialGradient(0, 0, 1, 0, 0, 1 + dim.feather);
+    for (let k = 0; k <= 8; k++) gradient.addColorStop(k / 8, `rgba(0,0,0,${dim.strength * litEnvelope.alpha * visualLayers.dimAmount(1 + dim.feather * k / 8)})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-ring.cx / ring.rx, -ring.cy / ring.ry, W / ring.rx, H / ring.ry);
+    ctx.restore();
   }
   for (const item of indicators) {
     const region = regions.get(item.region_id), envelope = visualLayers.indicatorEnvelope(item, timeSec);
@@ -2294,9 +2329,26 @@ function drawCanvasPreviewFrame(timeSec = 0) {
       const srcX = Math.max(0, Math.min(img.naturalWidth - srcW, cx * img.naturalWidth - srcW / 2));
       const srcY = Math.max(0, Math.min(img.naturalHeight - srcH, cy * img.naturalHeight - srcH / 2));
 
-      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
-      applySpotlightPreview(ctx, canvas, img, { srcX, srcY, srcW, srcH }, timeSec);
-      drawVisualLayersPreview(ctx, canvas, img, { left: srcX, top: srcY, scale: canvas.width / srcW }, timeSec);
+      // Anamorphic view (app/static/anamorphic.js, mirrored by camera_renderer.py): the
+      // painting compressed about the beat's target, on a plain wall, without layers.
+      const turned = anamorphicView && poseBeats === beats ? anamorphicView.anamorphicAt(poseBeats, poseTime) : null;
+      if (turned) {
+        const camera = anamorphicView.anamorphicCamera(turned, [(srcX + srcW / 2) / img.naturalWidth, (srcY + srcH / 2) / img.naturalHeight], safeZ);
+        const viewW = baseSrcW / camera.zoom, viewH = baseSrcH / camera.zoom;
+        const viewX = camera.x * img.naturalWidth - viewW / 2, viewY = camera.y * img.naturalHeight - viewH / 2;
+        const [r, g, b] = anamorphicView.ANAMORPHIC.wall, k = canvas.width / viewW;
+        const px = turned.pivot[0] * img.naturalWidth, py = turned.pivot[1] * img.naturalHeight, theta = turned.angle_deg * Math.PI / 180;
+        ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.save();
+        ctx.scale(k, k); ctx.translate(-viewX, -viewY);
+        ctx.translate(px, py); ctx.rotate(theta); ctx.scale(turned.scale, 1); ctx.rotate(-theta); ctx.translate(-px, -py);
+        ctx.drawImage(img, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
+        applySpotlightPreview(ctx, canvas, img, { srcX, srcY, srcW, srcH }, timeSec);
+        drawVisualLayersPreview(ctx, canvas, img, { left: srcX, top: srcY, scale: canvas.width / srcW }, timeSec);
+      }
     }
 
     // Draw active beat badge

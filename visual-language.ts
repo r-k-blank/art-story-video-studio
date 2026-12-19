@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { inputError } from "./studio-core.js";
 import { captionSafeZone, headlineLayout } from "./app/static/caption-layout.js";
-import { INDICATOR_KINDS, INDICATOR_TIMING, LABEL_PLACEMENTS, LOUPE_PLACEMENTS, SPLIT_TIMING, VISUAL_LAYERS_VERSION } from "./app/static/visual-layers.js";
+import { INDICATOR_KINDS, INDICATOR_TIMING, LABEL_PLACEMENTS, LOUPE_PLACEMENTS, SPLIT_TIMING, TIMER_STYLE, DIM_STYLE, VISUAL_LAYERS_VERSION } from "./app/static/visual-layers.js";
 import { meaningfulTokens } from "./region-matching.js";
 
 export const VISUAL_SETTINGS_VERSION = 1;
@@ -17,12 +17,15 @@ export const INDICATOR_MODES = ["off", "auto"] as const;
 export const SPLIT_MODES = ["off", "auto"] as const;
 export const PARALLAX_MODES = ["off", "experimental"] as const;
 export type VisualSettings = { version: typeof VISUAL_SETTINGS_VERSION; indicators: typeof INDICATOR_MODES[number];
-  split_screen: typeof SPLIT_MODES[number]; parallax: typeof PARALLAX_MODES[number]; disabled: string[] };
+  split_screen: typeof SPLIT_MODES[number]; parallax: typeof PARALLAX_MODES[number]; disabled: string[];
+  /** The lantern around ring/outline/label indicators; absent = off, and plans hash as before. */
+  dim?: typeof DIM_MODES[number] };
+export const DIM_MODES = ["off", "auto"] as const;
 const OFF: VisualSettings = { version: VISUAL_SETTINGS_VERSION, indicators: "off", split_screen: "off", parallax: "off", disabled: [] };
-const LAYER_ID = /^(ind|split)-[a-f0-9]{12}$/;
+const LAYER_ID = /^(ind|split|timer)-[a-f0-9]{12}$/;
 
 export function validateVisualSettings(value: any): VisualSettings {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["version", "indicators", "split_screen", "parallax", "disabled"].includes(key)))
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["version", "indicators", "split_screen", "parallax", "disabled", "dim"].includes(key)))
     throw inputError("The visual-language settings have unsupported fields.");
   if (value.version !== undefined && value.version !== VISUAL_SETTINGS_VERSION) throw inputError("This visual-language settings version is not supported.");
   const indicators = value.indicators ?? "off", split = value.split_screen ?? "off", parallax = value.parallax ?? "off", disabled = value.disabled ?? [];
@@ -30,7 +33,10 @@ export function validateVisualSettings(value: any): VisualSettings {
   if (!SPLIT_MODES.includes(split)) throw inputError("Choose no split screen or automatic comparisons.");
   if (!PARALLAX_MODES.includes(parallax)) throw inputError("Choose no parallax or the experimental depth parallax.");
   if (!Array.isArray(disabled) || disabled.length > 60 || disabled.some(id => typeof id !== "string" || !LAYER_ID.test(id))) throw inputError("The list of turned-off indicators is invalid.");
-  return { version: VISUAL_SETTINGS_VERSION, indicators, split_screen: split, parallax, disabled: [...new Set<string>(disabled)] };
+  if (value.dim !== undefined && !DIM_MODES.includes(value.dim)) throw inputError("Choose no lantern or the automatic lantern around indicators.");
+  const result: VisualSettings = { version: VISUAL_SETTINGS_VERSION, indicators, split_screen: split, parallax, disabled: [...new Set<string>(disabled)] };
+  if (value.dim !== undefined) result.dim = value.dim;
+  return result;
 }
 /** Saved settings, or everything off for projects that never chose them. */
 export function resolveVisual(project: any): VisualSettings {
@@ -63,7 +69,7 @@ export function visualLayersDocument(project: any, directory: string, headline: 
   const safe = zone.preset === "legacy" ? { top: .08, bottom: .2, sides: .08 } : { top: zone.top, bottom: zone.bottom, sides: zone.sides };
   let headlineWindow: any = null;
   if (headline) {
-    const layout = headlineLayout(headline.text, width, height, "large", project?.presentation?.captions?.safe_zone);
+    const layout = headlineLayout(headline.text, width, height, "large", project?.presentation?.captions?.safe_zone, undefined, (headline as any).kicker);
     headlineWindow = { start: headline.start, end: headline.end, bottom: Math.min(.5, (layout.top + layout.lines.length * layout.lineHeight) / height + .02) };
   }
   const masks = verifiedMasks(project, directory);
@@ -78,7 +84,12 @@ export function visualLayersDocument(project: any, directory: string, headline: 
     claims: (project?.package?.claims_used || []).filter((claim: any) => typeof claim === "string").slice(0, 40),
     safe_zone: safe, headline: headlineWindow,
     avoid: (project?.package?.visual_effects || []).map((effect: any) => [Number(effect.start_seconds), Number(effect.end_seconds)]).filter((pair: number[]) => pair.every(Number.isFinite)),
-  };
+  } as Record<string, any>;
+  // A "Spot it" search window stays free of indicators: they would show the answer.
+  // Only present when there is one, so the inputs of other projects hash as before.
+  const searching = (project?.package?.visual_beats || []).filter((beat: any) => beat?.challenge === "search")
+    .map((beat: any) => [Number(beat.start_seconds), Number(beat.end_seconds)]).filter((pair: number[]) => pair.every(Number.isFinite));
+  if (searching.length) document.challenge = searching;
   // Mask files are identified by name and modification time, never by local path.
   const inputs = sha({ ...document, masks: Object.fromEntries(Object.entries(masks).map(([id, mask]) => [id, [path.basename(mask.file), mask.modified_ms]])) });
   return { document, inputs_sha256: inputs, settings };
@@ -129,13 +140,22 @@ export function normalizeVisualLayers(result: any, project: any) {
     excerpt: String(item.excerpt || "").slice(0, 300),
     top: { region_id: item.top.region_id, label: String(item.top.label || "").slice(0, 80), x: item.top.x, y: item.top.y, zoom: item.top.zoom },
     bottom: { region_id: item.bottom.region_id, label: String(item.bottom.label || "").slice(0, 80), x: item.bottom.x, y: item.bottom.y, zoom: item.bottom.zoom } }));
+  // A search timer stays inside the "Spot it" search window, under the headline.
+  const searching = (project?.package?.visual_beats || []).filter((beat: any) => beat?.challenge === "search")
+    .map((beat: any) => [Number(beat.start_seconds), Number(beat.end_seconds)]);
+  const timers = (Array.isArray(result?.timers) ? result.timers : []).filter((item: any) => {
+    const ok = item && /^timer-[a-f0-9]{12}$/.test(String(item.id)) && within(item, TIMER_STYLE.minSeconds, 30) && finite(item.top) && item.top >= 0 && item.top <= .6
+      && searching.some(([start, end]: number[]) => item.start_seconds >= start - .01 && item.end_seconds <= end + .01);
+    if (!ok) dropped.push(`search timer at ${Number(item?.start_seconds || 0).toFixed(1)} s`);
+    return ok;
+  }).map((item: any) => ({ id: item.id, start_seconds: item.start_seconds, end_seconds: item.end_seconds, top: item.top }));
   // The planner never overlaps layers; a stored set that does is not used.
-  const intervals = [...indicators, ...splits].map(item => [item.start_seconds, item.end_seconds]).sort((a, b) => a[0] - b[0]);
-  if (intervals.some((pair, index) => index && pair[0] < intervals[index - 1][1] - 1e-6)) return { indicators: [], splits: [], dropped: ["overlapping layers"] };
+  const intervals = [...indicators, ...splits, ...timers].map(item => [item.start_seconds, item.end_seconds]).sort((a, b) => a[0] - b[0]);
+  if (intervals.some((pair, index) => index && pair[0] < intervals[index - 1][1] - 1e-6)) return { indicators: [], splits: [], timers: [], dropped: ["overlapping layers"] };
   const rejected = (Array.isArray(result?.rejected) ? result.rejected : []).slice(0, 40).map((item: any) => ({ kind: String(item?.kind || "").slice(0, 12),
     id: typeof item?.id === "string" && LAYER_ID.test(item.id) ? item.id : null, region_id: item?.region_id ? String(item.region_id).slice(0, 60) : null,
     start_seconds: finite(item?.start_seconds) ? item.start_seconds : null, reason: String(item?.reason || "").slice(0, 200) }));
-  return { indicators, splits, rejected, dropped };
+  return { indicators, splits, timers, rejected, dropped };
 }
 
 /** Saved layers when they were planned from the current inputs, else null. */
@@ -164,7 +184,7 @@ export async function ensureVisualLayers(project: any, deps: Dependencies, optio
   try { result = await deps.runEngine(["plan-visual-layers", "--input", temporary]); } finally { fs.rmSync(temporary, { force: true }); }
   const normalized = normalizeVisualLayers(result, project);
   const layers = { version: VISUAL_LAYERS_VERSION, inputs_sha256, planned_at: new Date().toISOString(), indicators: normalized.indicators, splits: normalized.splits,
-    rejected: normalized.rejected || [], dropped: normalized.dropped, report: { indicators: normalized.indicators.length, splits: normalized.splits.length,
+    ...(normalized.timers?.length ? { timers: normalized.timers } : {}), rejected: normalized.rejected || [], dropped: normalized.dropped, report: { indicators: normalized.indicators.length, splits: normalized.splits.length, timers: normalized.timers?.length ?? 0,
       engine: String(result?.report?.engine || "visual-layers-v1").slice(0, 40), note: String(result?.report?.note || result?.report?.insufficient || "").slice(0, 300) } };
   project.visual_layers = layers;
   return { layers, settings, changed: true };
@@ -172,13 +192,15 @@ export async function ensureVisualLayers(project: any, deps: Dependencies, optio
 
 /** The layers as the renderer needs them: regions for geometry and the side inset. */
 export function rendererLayers(project: any, layers: any) {
-  if (!layers || (!layers.indicators?.length && !layers.splits?.length)) return {};
+  if (!layers || (!layers.indicators?.length && !layers.splits?.length && !layers.timers?.length)) return {};
   const settings = resolveVisual(project), ids = new Set([...layers.indicators.map((item: any) => item.region_id),
     ...layers.splits.flatMap((item: any) => [item.top.region_id, item.bottom.region_id])]);
   const zone = captionSafeZone(project?.presentation?.captions?.safe_zone);
   return { visual_indicators: settings.indicators === "auto" ? layers.indicators : [], visual_splits: settings.split_screen === "auto" ? layers.splits : [],
+    visual_timers: settings.indicators === "auto" ? layers.timers || [] : [],
     visual_regions: (project?.analysis?.result?.regions || []).filter((region: any) => ids.has(region.id)).map((region: any) => ({ id: region.id, x: region.x, y: region.y, width: region.width, height: region.height })),
-    visual_safe_sides: zone.preset === "legacy" ? .08 : zone.sides };
+    visual_safe_sides: zone.preset === "legacy" ? .08 : zone.sides,
+    ...(settings.dim === "auto" && settings.indicators === "auto" && layers.indicators.length ? { visual_dim: DIM_STYLE.strength } : {}) };
 }
 
 export function registerVisualLayersApi(app: Express, deps: Dependencies) {

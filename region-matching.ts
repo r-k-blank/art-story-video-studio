@@ -197,3 +197,27 @@ export function keepRegionIds<T extends { regions?: any[]; focal_points?: any[];
     regions: Object.fromEntries(Object.entries(fresh.first_frame.regions).map(([id, metrics]) => [renamed(id), metrics])) };
   return result;
 }
+
+// Frequent narration words that survive the stop-word list (as tokens: "was" becomes "wa").
+const COMMON_SPOKEN_TOKENS = new Set(["wa", "are", "were", "ha", "have", "had", "been", "one", "two", "from", "into", "there", "then", "than", "which", "what", "who", "when", "now", "look", "see"]);
+/** Mirrors the path_language terms of _infer_path_endpoint's caller in image_analysis.py. */
+export const PATH_ENDPOINT_TERMS = ["point of contact", "wand", "staff", "brush", "pointer", "rod", "spear"] as const;
+/** Label words that are known to mislead the camera or the anchor (see the engine and region matching). */
+export function regionLabelWarnings(semantic: any): string[] {
+  const warnings: string[] = [];
+  const regions = [...(semantic?.focal_regions || []), ...(semantic?.action_regions || [])];
+  const labels = new Map<string, number>();
+  for (const region of regions) {
+    const label = String(region?.label || "");
+    labels.set(label.toLowerCase(), (labels.get(label.toLowerCase()) || 0) + 1);
+    const common = label.split(/[^\p{L}']+/u).filter(word => [...meaningfulTokens(word)].some(token => COMMON_SPOKEN_TOKENS.has(token)));
+    if (common.length) warnings.push(`"${label}": "${common.join('", "')}" is not a stop word, so any sentence saying it can name this region; describe the thing instead.`);
+    // Mirrors image_analysis.py: these substrings in label or reason, without an action point, move the anchor to a path's tip.
+    const pathLanguage = `${label} ${region?.reason || ""}`.toLowerCase();
+    const term = PATH_ENDPOINT_TERMS.find(word => pathLanguage.includes(word));
+    if (term && (region?.action_point_x == null || region?.action_point_y == null))
+      warnings.push(`"${label}": "${term}" in its label or reason makes the engine move the anchor to a path's tip; check it on the region sheet or reword.`);
+  }
+  for (const [label, count] of labels) if (count > 1) warnings.push(`${count} regions share the label "${label}": their ids cannot be kept across analyses.`);
+  return warnings;
+}

@@ -298,6 +298,22 @@ class StudioTests(unittest.TestCase):
         status, result = self.call(route + "/render", {"burn_captions": True, "add_outro": False, "render_profile": "preview", "fps": 30}, "POST")
         self.assertEqual(status, 200, result)
         self.assertTrue(result["render"]["camera_quality"]["reused_for_caption_render"])
+        # The operator's proof sheet reads the export it belongs to.
+        status, proof = self.call(route + "/proof", {}, "POST")
+        self.assertEqual(status, 200, proof)
+        self.assertEqual(proof["render_id"], result["render"]["render_id"])
+        self.assertEqual((proof["video"]["width"], proof["video"]["height"]), (540, 960))
+        self.assertIn("first_strong_change_by_seconds", proof)
+        self.assertTrue(json.loads((folder / "proof.json").read_text(encoding="utf8"))["sheet"].endswith("/proof.png"))
+        status, image = self.call(route + "/proof.png")
+        self.assertEqual(status, 200)
+        self.assertTrue(image.startswith(b"\x89PNG"))
+
+    def test_proof_needs_a_render(self):
+        project, folder, route = self.project()
+        (folder / "final.mp4").unlink()
+        self.assertEqual(self.call(route + "/proof", {}, "POST")[0], 409)
+        self.assertEqual(self.call(route + "/proof.png")[0], 404)
 
     def test_invalid_srt_does_not_replace_valid_captions(self):
         _, folder, route = self.project()
@@ -739,6 +755,155 @@ class StudioTests(unittest.TestCase):
         finally:
             MockOllama.openai_queue = []
             self.call('/api/settings', {'openai': ''}, 'PUT')
+
+    def analysed_project(self):
+        """A project whose analysis came through the real research route (mock vision + local engine)."""
+        project, folder, route = self.project()
+        try:
+            self.assertEqual(self.call('/api/settings', {'openai': 'sk-proj-vision-test-only', 'openai_model': 'gpt-6-luna'}, 'PUT')[0], 200)
+            vision = self.vision_response()
+            vision['visible_subjects'] = ['An orange rectangle on a blue background', 'A flat blue field around the rectangle']
+            vision['focal_regions'].append({'label': 'Blue field on the left', 'x': .02, 'y': .1, 'width': .25, 'height': .8, 'anchor_x': .14, 'anchor_y': .5,
+                                            'kind': 'object', 'keywords': ['blue', 'field'], 'reason': 'An empty blue area beside the rectangle.'})
+            MockOllama.openai_queue = [self.ai_stream(vision)]
+            status, result = self.call(route + '/research?ai_provider=openai', {}, 'POST')
+            self.assertEqual(status, 200, result)
+        finally:
+            MockOllama.openai_queue = []
+            self.call('/api/settings', {'openai': ''}, 'PUT')
+        return result, folder, route
+
+    def test_editor_supplies_the_visual_analysis_without_a_vision_model(self):
+        _, folder, route = self.project()
+        MockOllama.openai_requests = []
+        vision = self.vision_response()
+        broken = {**vision, 'focal_regions': [{**vision['focal_regions'][0], 'width': 1.5}]}
+        status, result = self.call(route + '/research?ai_provider=openai', {'analysis': broken}, 'POST')
+        self.assertEqual(status, 422, result)
+        self.assertIn('bounding box', result['detail'])
+        status, result = self.call(route + '/research?ai_provider=openai', {'analysis': {**vision, 'regions': []}}, 'POST')
+        self.assertEqual(status, 400, 'derived regions cannot be supplied')
+        status, result = self.call(route + '/research?ai_provider=openai', {'analysis': vision}, 'POST')
+        self.assertEqual(status, 200, result)
+        self.assertEqual(MockOllama.openai_requests, [], 'no vision request is sent')
+        self.assertEqual(result['analysis']['provider'], 'editor')
+        self.assertEqual(result['analysis']['result']['visible_subjects'], vision['visible_subjects'])
+        # The local engine refines the editor's regions exactly as a model's.
+        self.assertTrue(any(region['label'] == vision['focal_regions'][0]['label'] for region in result['analysis']['result']['regions']))
+        self.assertTrue((folder / 'research.json').exists())
+
+    def test_editor_corrects_the_analysis_and_keeps_region_ids(self):
+        project, folder, route = self.analysed_project()
+        ids = {region['label']: region['id'] for region in project['analysis']['result']['regions']}
+        self.assertIn('Orange rectangle', ids)
+        focal = project['analysis']['result']['focal_regions']
+        broken = [{**focal[0], 'width': 1.5}]
+        status, result = self.call(route + '/analysis', {'changes': {'focal_regions': broken}, 'dry_run': True}, 'PUT')
+        self.assertEqual(status, 200, result)
+        self.assertFalse(result['saved'])
+        self.assertTrue(any('bounding box' in issue for issue in result['issues']), result)
+        status, result = self.call(route + '/analysis', {'changes': {'focal_regions': broken}}, 'PUT')
+        self.assertEqual(status, 422, result)
+        self.assertEqual(self.call(route + '/analysis', {'changes': {'regions': []}}, 'PUT')[0], 400, 'derived regions cannot be written directly')
+        # Seed a package: a correction retires what was built on the old regions but keeps it recoverable.
+        saved = json.loads((folder / 'project.json').read_text(encoding='utf8'))
+        saved['package'] = {'status': 'draft', 'script': 'Earlier narration.', 'visual_beats': []}
+        (folder / 'project.json').write_text(json.dumps(saved), encoding='utf8')
+        narrower = [{**focal[0], 'x': .35, 'width': .3}, focal[1],
+                    {'label': 'Corner of the rectangle', 'x': .6, 'y': .6, 'width': .08, 'height': .1, 'anchor_x': .64, 'anchor_y': .65,
+                     'kind': 'object', 'keywords': ['corner'], 'reason': 'The lower right corner was painted last.'}]
+        status, result = self.call(route + '/analysis', {'changes': {'focal_regions': narrower}}, 'PUT')
+        self.assertEqual(status, 200, result)
+        self.assertTrue(result['saved'])
+        self.assertEqual(result['new_labels'], ['Corner of the rectangle'])
+        after = {region['label']: region['id'] for region in result['project']['analysis']['result']['regions']}
+        self.assertEqual(after['Orange rectangle'], ids['Orange rectangle'], 'an unambiguous label keeps its id')
+        self.assertNotIn(after['Corner of the rectangle'], ids.values(), 'a new region never takes an earlier id')
+        corrected = next(r for r in result['project']['analysis']['result']['regions'] if r['label'] == 'Orange rectangle')
+        self.assertAlmostEqual(corrected['width'], .3, places=2)
+        self.assertIsNone(result['project']['package'])
+        self.assertEqual(result['project']['package_history'][-1]['package']['script'], 'Earlier narration.')
+        self.assertEqual(result['project']['analysis']['editor_corrections'], 1)
+        status, sheet = self.call(route + '/analysis/regions.jpg')
+        self.assertEqual(status, 200)
+        self.assertTrue(sheet.startswith(b'\xff\xd8'), 'the region sheet is a JPEG')
+
+    def editor_story_fixture(self, route):
+        status, pack = self.call(route + '/evidence')
+        self.assertEqual(status, 200, pack)
+        regions = {region['label']: region['region_id'] for region in pack['regions'] if region['box']}
+        observations = [claim['claim_id'] for claim in pack['observations']]
+        self.assertGreaterEqual(len(observations), 2, pack['observations'])
+        rect, field = regions['Orange rectangle'], regions['Blue field on the left']
+        hooks = [
+            {'id': 'hook-1', 'family': 'detail_reveal', 'text': 'Look at the orange shape in the middle.', 'opening_region_id': rect},
+            {'id': 'hook-2', 'family': 'contrast', 'text': 'The blue field is empty on purpose.', 'opening_region_id': field},
+            {'id': 'hook-3', 'family': 'viewer_challenge', 'text': 'Find the only warm colour here.', 'opening_region_id': rect},
+        ]
+        for hook in hooks:
+            hook.update(promise='Show what the orange shape does to the blue field.', claim_ids=observations[:2],
+                        payoff='The warm rectangle is the only thing the eye can rest on.', payoff_claim_ids=observations[:1],
+                        scores={'specificity': 3, 'curiosity': 3, 'evidence': 4, 'payoff': 3}, rationale='A synthetic test hook.')
+        brief = {'central_question': 'Why does the eye stay on the orange shape?', 'insight': 'The warm shape is the only resting point in a cold field.',
+                 'recommended_id': 'hook-1', 'hooks': hooks}
+        filler = 'Flat.'
+        texts = [('hook', 'Look at the orange shape in the middle.', rect),
+                 ('reward', 'It is the only warm colour in the whole image. ' + filler, rect),
+                 ('detail', 'Now look left. The blue field is empty and very calm. ' + filler, field),
+                 ('detail', 'The orange rectangle sits a little to the right of the centre line. ' + filler, rect),
+                 ('turn', 'But the blue is not a background. It is a field of the same weight, so the shape seems to float in front of it.', field),
+                 ('payoff', 'The eye rests on the rectangle because nothing else offers warmth. Look back at the middle.', rect)]
+        beats = [{'role': role, 'excerpt': excerpt, 'region_id': region, 'claim_ids': observations[:1]} for role, excerpt, region in texts]
+        return brief, {'title': 'Why the eye stays on the orange shape', 'beats': beats}
+
+    def test_editor_written_story_passes_the_same_validators_without_ai(self):
+        project, folder, route = self.analysed_project()
+        brief, script = self.editor_story_fixture(route)
+        # The narration needs a current brief first.
+        self.assertEqual(self.call(route + '/story/script', script, 'PUT')[0], 409)
+        status, result = self.call(route + '/story/brief', {'brief': {**brief, 'hooks': brief['hooks'][:2]}}, 'PUT')
+        self.assertEqual(status, 422, result)
+        self.assertFalse(result['saved'])
+        self.assertIn('exactly three hooks', ' '.join(result['issues']))
+        status, result = self.call(route + '/story/brief?dry_run=1', {'brief': brief}, 'PUT')
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['issues'], [], result)
+        self.assertNotIn('project', result, 'a dry run saves nothing')
+        self.assertIsNone(json.loads((folder / 'project.json').read_text(encoding='utf8')).get('story'))
+        status, result = self.call(route + '/story/brief', {'brief': brief, 'selected_hook_id': 'hook-1'}, 'PUT')
+        self.assertEqual(status, 200, result)
+        story = result['project']['story']
+        self.assertEqual((story['provider'], story['selected_hook_id']), ('editor', 'hook-1'))
+        self.assertEqual(self.call(route + '/story/brief', {'brief': brief, 'extra': 1}, 'PUT')[0], 400, 'unknown fields are refused')
+        # A narration without its turn is refused with the validator's reason and changes nothing.
+        no_turn = {**script, 'beats': [b for b in script['beats'] if b['role'] != 'turn']}
+        status, result = self.call(route + '/story/script', no_turn, 'PUT')
+        self.assertEqual(status, 422, result)
+        self.assertTrue(any('turn' in issue for issue in result['issues']), result['issues'])
+        self.assertIsNone(json.loads((folder / 'project.json').read_text(encoding='utf8')).get('package'))
+        status, result = self.call(route + '/story/script', {**script, 'dry_run': True}, 'PUT')
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['issues'], [], result)
+        self.assertGreater(result['turn_position'], .4)
+        self.assertEqual([beat['role'] for beat in result['camera']], ['hook', 'reward', 'detail', 'detail', 'turn', 'payoff'])
+        self.assertTrue(all('sentences' in beat for beat in result['camera']))
+        description = ('Look at the orange shape in the middle of this synthetic artwork by Regression Artist. It is the only warm colour in the image, '
+                       'and the blue field beside it is empty and calm. The blue is not a background but a field of the same weight, so the rectangle '
+                       'seems to float in front of it. The eye rests on the rectangle because nothing else offers warmth.')
+        metadata = {'title': 'Why the eye stays on the orange shape', 'description': description,
+                    'title_alternatives': ['Regression Artist hid one warm colour here', 'The blue field is empty on purpose'],
+                    'hashtags': ['RegressionArtist', 'ArtHistory', 'Painting']}
+        status, result = self.call(route + '/story/script', {**script, 'metadata': metadata}, 'PUT')
+        self.assertEqual(status, 200, result)
+        package = result['project']['package']
+        self.assertEqual(package['provider'], 'editor')
+        self.assertEqual(package['script'], ' '.join(b['excerpt'] for b in script['beats']))
+        self.assertEqual(len(package['visual_beats']), 6)
+        self.assertEqual(package['metadata']['title'], metadata['title'])
+        self.assertEqual(package['story']['publishing'], {'status': 'editor'})
+        verification = package['story']['verification']
+        self.assertTrue(verification['editor_written'])
+        self.assertFalse(verification['editor_approved'], 'writing it is not approving it')
 
     def test_incomplete_openai_research_retries_once_with_bounded_budget_and_preserves_existing_work(self):
         valid = self.vision_response()

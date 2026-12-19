@@ -5,19 +5,24 @@
  * painting was filmed being made. They are generated deterministically from
  * the camera plan, so no third-party audio, licence or download is involved and
  * the same plan always produces the same bytes.
+ *
+ * A "Spot it" search window (`challenge: "search"`) also gets a soft clock
+ * tick on every whole second from 1 s until just before the answer, and the
+ * answer lands on a low impact. The ticks are a separate layer: they neither use
+ * the accent budget nor push other accents away.
  */
 import { createHash } from "node:crypto";
 import { inputError } from "./studio-core.js";
 
 export const MOTION_SFX_MODES = ["off", "subtle", "expressive"] as const;
 export type MotionSfxMode = typeof MOTION_SFX_MODES[number];
-export type MotionSfxKind = "impact" | "whoosh" | "swish" | "riser" | "shimmer";
+export type MotionSfxKind = "impact" | "whoosh" | "swish" | "riser" | "shimmer" | "tick";
 export type MotionSfxEvent = {
   kind: MotionSfxKind; start_seconds: number; duration_seconds: number; peak_seconds: number;
   gain_db: number; pan_from: number; pan_to: number; beat_index: number | null; reason: string;
 };
 type Beat = { start_seconds?: unknown; end_seconds?: unknown; x?: unknown; y?: unknown; zoom?: unknown;
-  edit_instruction?: unknown; transition?: unknown; framing?: unknown };
+  edit_instruction?: unknown; transition?: unknown; framing?: unknown; challenge?: unknown };
 type Passage = { role: string; start: number; end: number };
 
 export const MOTION_SFX_VERSION = 1;
@@ -27,7 +32,10 @@ export const MOTION_SFX_LEVELS = {
   subtle: { peak_db: -27, per_minute: 7, min_gap_seconds: 4.5 },
   expressive: { peak_db: -21, per_minute: 11, min_gap_seconds: 2.8 },
 } as const;
-const KIND_OFFSET_DB: Record<MotionSfxKind, number> = { impact: -1, whoosh: 0, swish: -3, riser: 0, shimmer: -4 };
+const KIND_OFFSET_DB: Record<MotionSfxKind, number> = { impact: -1, whoosh: 0, swish: -3, riser: 0, shimmer: -4, tick: -5 };
+/** Search-window ticks: none before 1 s (the opening stays clear, like the
+ * visual timer), none in the last 0.3 s before the answer. */
+export const SEARCH_TICKS = { first_seconds: 1, clear_before_answer_seconds: .3, duration_seconds: .07 } as const;
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const finite = (value: unknown, fallback: number) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
 
@@ -59,6 +67,8 @@ function candidates(beats: Beat[], duration: number, passages: Passage[], loopEn
   if (turn && turn.start > 1.2) add(1, { kind: "riser", start_seconds: turn.start - .9, duration_seconds: .9, peak_seconds: turn.start, gain_db: 0, pan_from: 0, pan_to: 0, beat_index: null, reason: "Rises into the story's turn" });
   beats.forEach((beat, index) => {
     const start = finite(beat.start_seconds, 0), end = finite(beat.end_seconds, start), previous = beats[index - 1];
+    if (previous?.challenge === "search")
+      add(1, { kind: "impact", start_seconds: start, duration_seconds: .55, peak_seconds: start + .02, gain_db: 0, pan_from: 0, pan_to: 0, beat_index: index, reason: "Lands on the answer" });
     if (!index || end <= start) return;
     if (beat.framing === "whole") {
       add(2, { kind: "shimmer", start_seconds: start, duration_seconds: Math.min(1.2, end - start), peak_seconds: start + .45, gain_db: 0, pan_from: 0, pan_to: 0, beat_index: index, reason: "Reveals the whole painting" });
@@ -93,8 +103,24 @@ export function planMotionSfx(input: { beats: Beat[]; duration: number; mode: Mo
     if (accepted.some(other => Math.abs(other.peak_seconds - event.peak_seconds) < level.min_gap_seconds)) continue;
     accepted.push(event);
   }
-  return accepted.sort((a, b) => a.start_seconds - b.start_seconds)
+  return [...accepted, ...searchTicks(input.beats)].sort((a, b) => a.start_seconds - b.start_seconds)
     .map(({ priority, ...event }) => ({ ...event, gain_db: round(level.peak_db + KIND_OFFSET_DB[event.kind]) }));
+}
+
+/** One tick per whole second of each search window, alternating tick and tock. */
+function searchTicks(beats: Beat[]) {
+  const ticks: (MotionSfxEvent & { priority: number })[] = [];
+  beats.forEach((beat, index) => {
+    if (beat.challenge !== "search") return;
+    const start = finite(beat.start_seconds, 0), end = finite(beat.end_seconds, start);
+    let count = 0;
+    for (let t = Math.max(SEARCH_TICKS.first_seconds, Math.ceil(start - 1e-9)); t <= end - SEARCH_TICKS.clear_before_answer_seconds + 1e-9; t++) {
+      const side = count++ % 2 ? -.12 : .12;
+      ticks.push({ kind: "tick", start_seconds: round(t), duration_seconds: SEARCH_TICKS.duration_seconds, peak_seconds: round(t), gain_db: 0,
+        pan_from: side, pan_to: side, beat_index: index, reason: "Counts the viewer's search", priority: 0 });
+    }
+  });
+  return ticks;
 }
 
 /** Deterministic noise, so the same plan always produces the same audio. */
@@ -134,7 +160,14 @@ function synthesizeEvent(event: MotionSfxEvent, seed: number, rate = SAMPLE_RATE
   const length = Math.max(1, Math.round(event.duration_seconds * rate)), d = event.duration_seconds;
   const peak = Math.max(0, Math.min(1, (event.peak_seconds - event.start_seconds) / d));
   const out = new Float32Array(length);
-  if (event.kind === "impact") {
+  if (event.kind === "tick") {
+    // A short wooden-clock tick (higher) or tock (lower): a timing cue, not an object in the painting.
+    const frequency = event.pan_from >= 0 ? 2200 : 1750, click = bandPass(noise(length, seed), () => 3200, .9, rate);
+    for (let i = 0; i < length; i++) {
+      const t = i / rate;
+      out[i] = Math.sin(2 * Math.PI * frequency * t) * Math.exp(-t / .012) + click[i] * .6 * Math.exp(-t / .004);
+    }
+  } else if (event.kind === "impact") {
     const click = bandPass(noise(length, seed), () => 900, .7, rate);
     let phase = 0;
     for (let i = 0; i < length; i++) {

@@ -231,6 +231,8 @@ export function captionEvents(timeline) {
 // keep the canvas preview and the ASS transform identical.
 export const KINETIC_POP = Object.freeze({ durationMs: 90, fromScale: .88 });
 export const EMPHASIS_STYLE = Object.freeze({ color: '#ffd75b', assColor: '&H005BD7FF&', scale: 1.08, minGapSeconds: 2.5 });
+/** Series badge drawn as a kicker line above the headline, in the accent colour. */
+export const KICKER_STYLE = Object.freeze({ sizeRatio: .56, gapRatio: .32, color: '#FFD75B', assColor: '&H005BD7FF&', spacingRatio: .08 });
 export const HEADLINE_STYLE = Object.freeze({ fadeInMs: 120, fadeOutMs: 220, popMs: 140, fromScale: .92, sizeRatio: .82, gapRatio: .35 });
 
 /** Scale of a kinetic phrase `elapsed` seconds after it appeared. */
@@ -283,12 +285,19 @@ export function phraseEmphasis(timeline, terms) {
 }
 
 /** Headline lines, size and top edge inside the safe zone (output pixels). */
-export function headlineLayout(text, width = 1080, height = 1920, captionSize = 'medium', safeZone = undefined, measureText = undefined) {
+export function headlineLayout(text, width = 1080, height = 1920, captionSize = 'medium', safeZone = undefined, measureText = undefined, kicker = undefined) {
   const metrics = captionMetrics(width, height, captionSize, safeZone ?? SAFE_ZONE_PRESETS.universal_vertical);
   const words = plainText(text).split(/\s+/u).filter(Boolean).map((word) => ({ word }));
-  const top = metrics.vertical ? Math.max(metrics.topMargin, height * .08) : Math.max(metrics.topMargin * .6, height * .06);
+  let top = metrics.vertical ? Math.max(metrics.topMargin, height * .08) : Math.max(metrics.topMargin * .6, height * .06);
   const layout = words.length ? phraseLayout(words, metrics.fontSize * HEADLINE_STYLE.sizeRatio, metrics.maxWidth, measureText) : { fontSize: 0, lines: [] };
-  return { ...layout, top, centerX: width / 2, lineHeight: layout.fontSize * 1.18 };
+  // A series badge takes the headline's top edge; the headline moves down below it.
+  let kickerLayout = null;
+  if (kicker && String(kicker).trim() && words.length) {
+    const fontSize = metrics.fontSize * HEADLINE_STYLE.sizeRatio * KICKER_STYLE.sizeRatio;
+    kickerLayout = { text: String(kicker).trim(), fontSize, top, spacing: fontSize * KICKER_STYLE.spacingRatio };
+    top += fontSize * (1 + KICKER_STYLE.gapRatio);
+  }
+  return { ...layout, top, centerX: width / 2, lineHeight: layout.fontSize * 1.18, kicker: kickerLayout };
 }
 
 /** Opacity and scale of the headline at `time`, or null when it is not visible. */

@@ -96,6 +96,31 @@ export function passageCuts(passageWords: any[], start: number, end: number, pac
   }
   return cuts;
 }
+/** Shortest hook that gets a search window: below it the viewer has no time to look. */
+export const CHALLENGE_MIN_SEARCH_SECONDS = 2;
+/** Where the target sits in the search frame: a quarter of the frame off centre,
+ * towards the painting's centre, and at least this share of the frame from its edge. */
+const CHALLENGE_OFFSET = .25, CHALLENGE_MARGIN = .1;
+/** Centre of the full view (zoom 1) that shows the challenge target without
+ * centring it: the viewer has something to search, and the target stays in frame.
+ * Without the format's full view the target's centre is used. */
+export function challengeSearchFraming(region: any, fullView: FullViewShare | null) {
+  const axis = (start: number, size: number, share: number) => {
+    const centre = start + size / 2;
+    if (!(share < 1)) return .5;
+    const margin = CHALLENGE_MARGIN * share;
+    // A target wider than the frame less its margins is centred; it cannot be searched for anyway.
+    if (size > share - 2 * margin) return Math.min(1 - share / 2, Math.max(share / 2, centre));
+    const wanted = centre + CHALLENGE_OFFSET * share * Math.sign(.5 - centre);
+    const low = Math.max(share / 2, start + size + margin - share / 2), high = Math.min(1 - share / 2, start - margin + share / 2);
+    return low > high ? Math.min(1 - share / 2, Math.max(share / 2, centre)) : Math.min(high, Math.max(low, wanted));
+  };
+  const [x, y, width, height] = [Number(region.x), Number(region.y), Number(region.width), Number(region.height)];
+  if (!fullView || ![x, y, width, height].every(Number.isFinite)) {
+    return { x: Number(region.anchor_x ?? x + width / 2), y: Number(region.anchor_y ?? y + height / 2), zoom: 1 };
+  }
+  return { x: Math.round(axis(x, width, fullView.width) * 1e4) / 1e4, y: Math.round(axis(y, height, fullView.height) * 1e4) / 1e4, zoom: 1 };
+}
 /** Use display-word alignment, never TTS passage durations, to place the evidence.
  * Each passage opens on its region; long passages get extra shots, so the camera
  * keeps the pace chosen for the edit. When a later piece's words clearly name
@@ -103,9 +128,12 @@ export function passageCuts(passageWords: any[], start: number, end: number, pac
  * travels to it: the viewer must see what the narration names.
  * `fullView` is the share of the canvas visible at zoom 1 in this format, so
  * the overview is not mistaken for the whole painting.
+ * With `challenge` (a "Spot it" hook that asks the viewer to find its region), a
+ * hook of at least CHALLENGE_MIN_SEARCH_SECONDS holds the full view with the target
+ * off centre (`challenge: "search"`), and the next passage moves in: the answer.
  */
 export function alignNarrativeCamera(narrative: any[], words: any[], regions: any[], duration: number, format: string, pacing: unknown = "detailed",
-  fullView: FullViewShare | null = null) {
+  fullView: FullViewShare | null = null, options: { challenge?: boolean } = {}) {
   const spans = narrativeWordSpans(narrative, words);
   const pace = CAMERA_PACING[cameraPacing(pacing)];
   const overview = regions.find(r => r?.id === "region-overview");
@@ -130,8 +158,18 @@ export function alignNarrativeCamera(narrative: any[], words: any[], regions: an
     const region = regions.find(r => r.id === beat.region_id);
     if (!region) throw inputError("A narrative evidence region is missing. Review the camera plan.", 409);
     const start = starts[index], end = index === narrative.length - 1 ? duration : starts[index + 1], payoff = beat.role === "payoff";
-    const bounds = [start, ...passageCuts(aligned, start, end, pace), end];
     let current = region;
+    if (index === 0 && options.challenge && narrative.length > 1 && region.id !== "region-overview" && end - start >= CHALLENGE_MIN_SEARCH_SECONDS) {
+      // The search window: one steady full view that contains the target, so the
+      // question is fair and the answer is not on screen before it is given.
+      const search = challengeSearchFraming(region, fullView);
+      shots.push({ start_seconds: start, end_seconds: end, focus_label: region.label, region_id: region.id, ...search,
+        edit_instruction: "ambient_drift", transition: "continuous", challenge: "search", narrative_role: beat.role,
+        evidence_claim_ids: beat.claim_ids, narration_excerpt: aligned.map(word => word.word).join(" ") || beat.excerpt,
+        timing_source: "display-word alignment on adopted master", payoff_hold_seconds: 0 });
+      return;
+    }
+    const bounds = [start, ...passageCuts(aligned, start, end, pace), end];
     const push = (start: number, end: number, target: any, instruction: string, transition: string, spoken: any[], hold: number) =>
       shots.push({ start_seconds: start, end_seconds: end, ...target, edit_instruction: instruction, transition,
         narrative_role: beat.role, evidence_claim_ids: beat.claim_ids, narration_excerpt: spoken.map(word => word.word).join(" ") || beat.excerpt,

@@ -98,3 +98,18 @@ test("refreshed regions keep the ids the story already uses", () => {
   const twins = keepRegionIds([{ id: "region-1", label: "Hand" }, { id: "region-2", label: "Hand" }], { regions: [{ id: "region-1", label: "Hand" }, { id: "region-2", label: "Hand" }] });
   assert.deepEqual(twins.regions.map(r => r.id), ["region-1", "region-2"], "an ambiguous label keeps the engine's ids");
 });
+
+test("label warnings mirror the engine's path terms and the words that survive the stop list", async () => {
+  const { regionLabelWarnings, PATH_ENDPOINT_TERMS } = await import("../region-matching.ts");
+  assert.deepEqual([...PATH_ENDPOINT_TERMS], ["point of contact", "wand", "staff", "brush", "pointer", "rod", "spear"]);
+  const warnings = regionLabelWarnings({ focal_regions: [
+    { label: "What was lost" }, { label: "Saint with a staff" }, { label: "Saint with a staff", action_point_x: .1, action_point_y: .2 },
+    { label: "The prodigal son kneels" }, { label: "Embroidered collar", reason: "gold thread" }, { label: "Hand", reason: "holds the brush" } ] });
+  assert.ok(warnings.some(w => w.startsWith('"What was lost": "was"')));
+  assert.equal(warnings.filter(w => w.includes('"staff"')).length, 1, "an action point disables the path search");
+  assert.ok(warnings.some(w => w.includes('"Hand": "brush"')), "the reason counts too");
+  assert.ok(warnings.some(w => w.includes('2 regions share the label "saint with a staff"')));
+  // The engine matches substrings, so "prodigal" moves the anchor as "rod" would: the warning says so.
+  assert.ok(warnings.some(w => w.includes('"The prodigal son kneels": "rod"')));
+  assert.ok(!warnings.some(w => w.includes("Embroidered")));
+});

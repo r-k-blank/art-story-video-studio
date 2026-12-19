@@ -6,12 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { planMotionSfx, motionSfxTrack, synthesizeMotionSfx, motionSfxMode, MOTION_SFX_LEVELS } from "../motion-sfx.js";
 import { buildSoundMix, soundPolicy } from "../sound-director.js";
-import { headlineIssues, resolveHeadline, resolveShorts, shortsPresetPresentation, validateShortsSettings } from "../shorts-preset.js";
+import { badgeIssues, headlineIssues, resolveHeadline, resolveShorts, shortsPresetPresentation, validateShortsSettings } from "../shorts-preset.js";
 import { applyWholeReveal } from "../shorts-camera.js";
 import { retentionLint } from "../retention-lint.js";
 import { containZoom } from "../camera-director.js";
 import { registerPresentationApi } from "../presentation-api.js";
-import { captionSafeZone, emphasisTerms, phraseEmphasis, buildCaptionTimeline, kineticScale, KINETIC_POP, headlineLayout, headlineAt, estimateTextWidth, captionMetrics } from "../app/static/caption-layout.js";
+import { captionSafeZone, emphasisTerms, phraseEmphasis, buildCaptionTimeline, kineticScale, KINETIC_POP, headlineLayout, headlineAt, estimateTextWidth, captionMetrics, HEADLINE_STYLE, KICKER_STYLE } from "../app/static/caption-layout.js";
 
 const words = (text: string, start = 0, step = .4) => text.split(/\s+/).map((word, i) => ({ word, start: start + i * step, end: start + i * step + .3 }));
 const beat = (start: number, end: number, extra: any = {}) => ({ start_seconds: start, end_seconds: end, x: .5, y: .5, zoom: 1.6, edit_instruction: "slow_push", ...extra });
@@ -54,6 +54,28 @@ test("synthesized sound effects are deterministic, stereo, timed and never loude
   const firstStart = Math.round(events[0].start_seconds * 48000);
   assert.ok(firstStart > 0 && left.slice(0, firstStart).every(value => value === 0), "no sound before the first event");
   assert.ok(left.slice(firstStart, firstStart + 4800).some(value => value !== 0), "the first event sounds at its time");
+});
+
+test("a Spot it search window ticks every second from 1 s and the answer lands on an impact", () => {
+  const beats = [beat(0, 4.6, { challenge: "search", zoom: 1, edit_instruction: "ambient_drift" }), beat(4.6, 9, { transition: "hard_cut", x: .3 }), beat(9, 14)];
+  const events = planMotionSfx({ beats, duration: 14, mode: "subtle" });
+  const ticks = events.filter(event => event.kind === "tick");
+  assert.deepEqual(ticks.map(event => event.start_seconds), [1, 2, 3, 4]);
+  assert.deepEqual(ticks.map(event => Math.sign(event.pan_from)), [1, -1, 1, -1], "tick and tock alternate");
+  for (const tick of ticks) assert.equal(tick.gain_db, MOTION_SFX_LEVELS.subtle.peak_db - 5);
+  const answer = events.find(event => event.reason === "Lands on the answer")!;
+  assert.equal(answer.kind, "impact"); assert.equal(answer.start_seconds, 4.6);
+  assert.ok(!events.some(event => event.kind === "whoosh" && Math.abs(event.peak_seconds - 4.6) < 1), "the answer impact replaces the cut's whoosh");
+  // A window ending 0.2 s after a whole second does not tick on top of the answer.
+  assert.deepEqual(planMotionSfx({ beats: [beat(0, 3.2, { challenge: "search" }), beat(3.2, 8)], duration: 8, mode: "subtle" })
+    .filter(event => event.kind === "tick").map(event => event.start_seconds), [1, 2]);
+  // Without a search window nothing ticks, and the plan is the same as before.
+  const plain = planMotionSfx({ beats: beats.map(({ challenge, ...rest }: any) => rest), duration: 14, mode: "subtle" });
+  assert.ok(!plain.some(event => event.kind === "tick" || event.reason === "Lands on the answer"));
+  assert.equal(planMotionSfx({ beats, duration: 14, mode: "off" }).length, 0);
+  const [left] = synthesizeMotionSfx(ticks, 5);
+  const at = (seconds: number) => left.slice(Math.round(seconds * 48000), Math.round((seconds + .07) * 48000)).some(value => value !== 0);
+  assert.ok(at(1) && at(2) && !at(1.5), "ticks sound only at their seconds");
 });
 
 test("the mix adds the synthesized track only when effects exist and records its provenance", () => {
@@ -131,6 +153,31 @@ test("the headline layout fits the safe width on at most two lines and fades in 
   assert.ok(layout.top >= 1920 * .15 - 1e-6);
   const headline = { start: 0, end: 3 };
   assert.equal(headlineAt(headline, 3.1), null); assert.ok(headlineAt(headline, 0)!.opacity === 0); assert.equal(headlineAt(headline, 1.5)!.opacity, 1);
+});
+
+test("a series badge rides above the headline as a kicker and changes nothing when absent", () => {
+  assert.deepEqual(badgeIssues("Find it"), []); assert.deepEqual(badgeIssues("Under the Paint"), []);
+  assert.ok(badgeIssues("A very long series name here").length); assert.ok(badgeIssues("Find it 🔍").length); assert.ok(badgeIssues("").length);
+  const preset = shortsPresetPresentation();
+  assert.ok(!("badge" in validateShortsSettings(preset.shorts)), "no badge unless the editor sets one");
+  assert.deepEqual(validateShortsSettings({ ...preset.shorts, badge: { text: " Find it ", episode: 4 } }).badge, { text: "Find it", episode: 4 });
+  for (const badge of [{ text: "Find it", episode: 0 }, { text: "Find it", episode: 2.5 }, { text: "Find it", extra: 1 }, { text: "#findit", episode: 1 }])
+    assert.throws(() => validateShortsSettings({ ...preset.shorts, badge }));
+  const project: any = { audio_duration: 30, presentation: preset, captions: { words: words("Find the fox. It is there.") } };
+  project.presentation.shorts.headline = { mode: "intro", text: "Find the hunters' only fox" };
+  assert.ok(!("kicker" in resolveHeadline(project)!));
+  project.presentation.shorts.badge = { text: "Find it", episode: 4 };
+  const headline = resolveHeadline(project)!;
+  assert.equal(headline.kicker, "FIND IT · #4");
+  project.presentation.shorts.badge = { text: "Find it", episode: null };
+  assert.equal(resolveHeadline(project)!.kicker, "FIND IT");
+  const zone = { preset: "universal_vertical" };
+  const plain = headlineLayout(headline.text, 1080, 1920, "medium", zone), badged = headlineLayout(headline.text, 1080, 1920, "medium", zone, undefined, headline.kicker);
+  assert.equal(plain.kicker, null);
+  const metrics = captionMetrics(1080, 1920, "medium", zone), size = metrics.fontSize * HEADLINE_STYLE.sizeRatio * KICKER_STYLE.sizeRatio;
+  assert.equal(badged.kicker!.top, plain.top); assert.equal(badged.kicker!.fontSize, size);
+  assert.ok(Math.abs(badged.top - (plain.top + size * (1 + KICKER_STYLE.gapRatio))) < 1e-9, "the headline moves down by the kicker line");
+  assert.deepEqual(badged.lines, plain.lines);
 });
 
 test("the whole-painting reveal is opt-in, never the opening and limited to the end of the clip", () => {

@@ -7,7 +7,7 @@ import { cancelled, jobStage, operationSignal } from "./studio-runtime.js";
 import { storyPassageTimes } from "./narrative-camera.js";
 import { resolveHeadline } from "./shorts-preset.js";
 import { retentionLint } from "./retention-lint.js";
-import { PUBLISH_PACK_VERSION, coverTextIssues, defaultCoverText, keywordCoherence, packEntries, packSlug, platformCopy,
+import { PUBLISH_PACK_VERSION, coverTextIssues, defaultCoverText, keywordCoherence, packEntries, packSlug, pinnedComment, platformCopy,
   publishChecklist, renderKey, writeZip } from "./publish-pack.js";
 
 type Dependencies = { loadProject: (id: string) => any; saveProject: (p: any) => void; projectDirectory: (id: string) => string;
@@ -61,7 +61,7 @@ export function registerPublishApi(app: Express, deps: Dependencies) {
     const covers = currentCovers(project, key), pack = currentPack(project, key), plan = exportPlan(project);
     const checklist = publishChecklist(project, { lintWarnings: lint.summary.warnings, coversCurrent: Boolean(covers),
       copyReady: Object.fromEntries(copy.map(entry => [entry.platform, entry.ready])), keyword });
-    return { key, headline, metadata, copy, keyword, checklist, covers, pack, plan };
+    return { key, headline, metadata, copy, keyword, checklist, covers, pack, plan, pinned: pinnedComment(project) };
   }
 
   app.get("/api/projects/:project_id/publishing", (req, res, next) => { try {
@@ -70,7 +70,7 @@ export function registerPublishApi(app: Express, deps: Dependencies) {
       render: view.key ? { resolution: project.render.resolution, duration_seconds: project.render.duration_seconds, profile: project.render.profile, final: project.render.filename === "final.mp4" } : null,
       covers: coversView(project, view.covers), can_make_covers: !view.plan.reason, covers_reason: view.plan.reason,
       cover_text: view.covers ? view.covers.text : defaultCoverText(project, view.headline),
-      copy: view.copy, copy_reason: view.metadata ? null : "Save the publishing copy first.", keyword: view.keyword, checklist: view.checklist,
+      copy: view.copy, copy_reason: view.metadata ? null : "Save the publishing copy first.", keyword: view.keyword, checklist: view.checklist, pinned_comment: view.pinned,
       pack: view.pack && { ...view.pack, url: fileUrl(project.id, PACK_FILE, view.pack.created_at) },
       can_pack: Boolean(view.key && project.render.filename === "final.mp4" && view.metadata),
       pack_reason: !view.key ? "Render the video first." : project.render.filename !== "final.mp4" ? "Render the final video first." : !view.metadata ? "Save the publishing copy first." : null });
@@ -134,7 +134,7 @@ export function registerPublishApi(app: Express, deps: Dependencies) {
         keyword: view.keyword, covers: (view.covers?.candidates || []).map((c: any) => ({ id: c.id, time_seconds: c.time_seconds, text: Boolean(c.text_filename), legibility: c.legibility })),
         checklist: view.checklist, note: "Prepared locally by Studio. Nothing was uploaded; publishing stays your action." };
       temporary = path.join(directory, `publish-pack-${randomBytes(6).toString("hex")}.zip`);
-      const entries = packEntries(project, { directory, covers: view.covers, copy: view.copy, checklist: view.checklist, manifest });
+      const entries = packEntries(project, { directory, covers: view.covers, copy: view.copy, checklist: view.checklist, manifest, pinnedComment: view.pinned });
       const written = await writeZip(temporary, entries, { signal: operationSignal(10 * 60 * 1000), date: created });
       cancelled();
       fs.renameSync(temporary, path.join(directory, PACK_FILE));

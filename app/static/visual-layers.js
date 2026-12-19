@@ -16,6 +16,15 @@ export const INDICATOR_STYLE = Object.freeze({
 /** Budget: one indicator at a time, at most one every 10 s, 1.5–4 s each. */
 export const INDICATOR_TIMING = Object.freeze({ drawSeconds: .4, fadeInSeconds: .2, fadeOutSeconds: .25, minSeconds: 1.5, maxSeconds: 4, spacingSeconds: 10 });
 export const SPLIT_TIMING = Object.freeze({ slideSeconds: .35, minSeconds: 2, maxSeconds: 5, pushZoom: 1.04, spacingSeconds: 12, maxCount: 2, lineRatio: .004 });
+/** The "Spot it" search timer: a thin bar under the headline that drains while the viewer searches. */
+/** The lantern: the frame outside a ring's ellipse darkens by up to `strength`,
+ * with a soft edge `feather` ring-radii wide. Mirrors DIM_STRENGTH/DIM_FEATHER. */
+export const DIM_STYLE = Object.freeze({ strength: .55, feather: .6, kinds: Object.freeze(['ring', 'trace', 'label']) });
+export function dimAmount(distance) {
+  const t = Math.max(0, Math.min(1, (distance - 1) / DIM_STYLE.feather));
+  return t * t * (3 - 2 * t);
+}
+export const TIMER_STYLE = Object.freeze({ widthRatio: .56, thicknessRatio: .009, minSeconds: 1.5, defaultTop: .1, trackAlpha: .45 });
 export const LABEL_PLACEMENTS = Object.freeze(['above', 'below', 'right', 'left']);
 export const LOUPE_PLACEMENTS = Object.freeze(['upper-left', 'upper-right', 'middle-left', 'middle-right']);
 const LOUPE_ROWS = Object.freeze({ upper: .32, middle: .52 });
@@ -89,6 +98,20 @@ export function polylinePrefix(points, fraction) {
   return result;
 }
 
+/** Share of the search time left and the bar's opacity, or null when inactive. */
+export function timerState(timer, time) {
+  const start = Number(timer?.start_seconds), end = Number(timer?.end_seconds);
+  if (!(end > start) || !(time >= start) || !(time < end)) return null;
+  const elapsed = time - start, remaining = end - time;
+  return { remaining: clamp(remaining / (end - start), 0, 1),
+    alpha: clamp(Math.min(elapsed / INDICATOR_TIMING.fadeInSeconds, remaining / INDICATOR_TIMING.fadeOutSeconds), 0, 1) };
+}
+/** The bar's ends, centre line and thickness in output pixels; `top` is a share of the height. */
+export function timerGeometry(width, height, top) {
+  const thickness = Math.max(2, Math.round(TIMER_STYLE.thicknessRatio * width)), half = TIMER_STYLE.widthRatio * width / 2;
+  return { x0: width / 2 - half + thickness / 2, x1: width / 2 + half - thickness / 2, y: top * height + thickness / 2, thickness };
+}
+
 /** Slide offset (share of the width still off screen) and gentle push of an active split. */
 export function splitState(split, time) {
   const start = Number(split?.start_seconds), end = Number(split?.end_seconds);
@@ -103,5 +126,7 @@ export function activeLayers(layers, time) {
   const indicators = Array.isArray(layers?.indicators) ? layers.indicators : [];
   const splits = Array.isArray(layers?.splits) ? layers.splits : [];
   const split = splits.find((item) => splitState(item, time));
-  return { split: split || null, indicators: split ? [] : indicators.filter((item) => item.enabled !== false && indicatorEnvelope(item, time)) };
+  const timers = Array.isArray(layers?.timers) ? layers.timers : [];
+  return { split: split || null, indicators: split ? [] : indicators.filter((item) => item.enabled !== false && indicatorEnvelope(item, time)),
+    timers: split ? [] : timers.filter((item) => timerState(item, time)) };
 }

@@ -19,7 +19,38 @@ import { normalizeHashtags, normalizePublishingCopy, publishingInstructions, pub
 import { clipToSentence } from "./research-sources.js";
 import { formatAvailability, formatBlock, formatIssues, resolveFormat } from "./channel-formats.js";
 import { episodeBlock, episodeIssues } from "./story-series.js";
-import { findReelRegion, isReelProject, reelBlock, reelHookIssues, reelStoryIssues, splitReelRegionId } from "./artist-reel.js";
+import { findReelRegion, isReelProject, paintingRegions, reelBlock, reelRegionId, reelHookIssues, reelStoryIssues, splitReelRegionId } from "./artist-reel.js";
+import { namedRegion } from "./region-matching.js";
+
+const wordCount = (text: unknown) => String(text ?? "").trim().split(/\s+/).filter(Boolean).length;
+/**
+ * What an editor needs to check before recording a narration: its length against the
+ * duration, where the turn falls, and where the camera would go sentence by sentence.
+ * The camera column is an approximation: the hybrid camera splits passages into pieces,
+ * not sentences, and never moves on a passage's first piece.
+ */
+export function scriptReport(narrative: any, project: any, seconds: number) {
+  const beats = Array.isArray(narrative?.beats) ? narrative.beats : [];
+  const words = wordCount(narrative?.script);
+  const turnIndex = beats.findIndex((b: any) => b?.role === "turn");
+  const before = turnIndex < 0 ? null : beats.slice(0, turnIndex).reduce((sum: number, b: any) => sum + wordCount(b?.excerpt), 0);
+  return {
+    words, word_target: narrationWordTarget(seconds), requested_seconds: seconds,
+    words_per_second: NARRATION_WORDS_PER_SECOND, estimated_seconds: Math.round(words / NARRATION_WORDS_PER_SECOND * 10) / 10,
+    turn_position: before === null || !words ? null : Math.round(before / words * 100) / 100,
+    camera: beats.map((b: any, index: number) => {
+      const { painting_id, region_id } = splitReelRegionId(b?.region_id);
+      const regions = paintingRegions(project, painting_id);
+      const region = regions.find((item: any) => item?.id === region_id);
+      const parts = String(b?.excerpt ?? "").split(/(?<=[.?!:;])\s+/).filter(Boolean);
+      return { beat: index + 1, role: b?.role ?? null, region_id: b?.region_id ?? null, region_label: region?.label ?? null,
+        sentences: parts.map((text: string, at: number) => {
+          const named = at > 0 ? namedRegion(text, regions, region_id) : null;
+          return { text, names: named && named.id !== region_id ? { region_id: reelRegionId(painting_id, named.id), label: named.label } : null };
+        }) };
+    }),
+  };
+}
 
 const string = (max: number) => ({ type: "string", minLength: 1, maxLength: max });
 const list = (items: any, minItems: number, maxItems: number) => ({ type: "array", items, minItems, maxItems });
@@ -375,13 +406,32 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
       validationIssues: issues, preferenceIssues: v => directiveCheck(v).preferred.map(miss => miss.issue), outputTokens: 2400, openaiOutputTokens: 6000, openaiReasoningEffort: "low",
       prompt: briefPrompt(pack, initial, recent(projectId), `${format ? formatBlock(format, availability!) : ""}${episodeBlock(episode)}`) }, request);
     const brief = JSON.parse(response.text); const project = await checkCurrent(initial, pack.version);
+    storeBrief(project, brief, pack, { provider: response.provider, model: response.model });
+    deps.saveProject(project); return deps.publicProject(project);
+  };
+  /** Saves a validated brief, keeping the previous story and package in their histories. */
+  const storeBrief = (project: any, brief: any, pack: EvidencePack, origin: { provider: string; model: string; selectedHookId?: string }) => {
+    const directives = parseEditorialDirectives(project.manual_notes);
+    const format = resolveFormat(project), availability = format ? formatAvailability(format, pack) : null;
+    const episode = project.series?.episode || null;
     if (project.story?.brief) project.story_history = [...(project.story_history || []), { story: project.story, saved_at: new Date().toISOString() }].slice(-12);
     if (project.package) project.package_history = [...(project.package_history || []), { package: project.package, saved_at: new Date().toISOString() }].slice(-12);
     invalidate(project, "package");
-    project.story = { schema_version: 1, brief, selected_hook_id: preferredHookId(brief, directives) ?? brief.recommended_id, evidence_version: pack.version,
-      brief_id: stableEvidenceHash(brief), provider: response.provider, model: response.model, created_at: new Date().toISOString(),
-      ...(format ? { format_id: format.id, format_fallback: availability!.fallback === true } : {}), ...(episode ? { series_episode_id: initial.series.episode_id } : {}) };
-    deps.saveProject(project); return deps.publicProject(project);
+    project.story = { schema_version: 1, brief, selected_hook_id: origin.selectedHookId ?? preferredHookId(brief, directives) ?? brief.recommended_id, evidence_version: pack.version,
+      brief_id: stableEvidenceHash(brief), provider: origin.provider, model: origin.model, created_at: new Date().toISOString(),
+      ...(format ? { format_id: format.id, format_fallback: availability!.fallback === true } : {}), ...(episode ? { series_episode_id: project.series.episode_id } : {}) };
+  };
+  /** The checks prepareBrief applies to a model's brief, split into required issues and editor wishes. */
+  const briefChecks = (project: any, pack: EvidencePack) => {
+    const format = resolveFormat(project), availability = format ? formatAvailability(format, pack) : null;
+    const episode = project.series?.episode || null;
+    const directives = parseEditorialDirectives(project.manual_notes);
+    return (brief: any) => {
+      const directive = directiveBriefIssues(brief, directives, editorHookUsable(directives), directiveSources(pack));
+      return { issues: [...new Set([...briefIssues(brief, pack), ...(format ? formatIssues(brief, format, pack) : []), ...episodeIssues(brief, episode, pack),
+        ...(format && !availability!.available ? [`The "${format.name}" format is not available for this painting: ${availability!.reason}`] : []),
+        ...directive.required.map(miss => miss.issue)])], preferences: directive.preferred.map(miss => miss.issue) };
+    };
   };
   app.post("/api/projects/:project_id/story/brief", async (req, res, next) => { try { res.json(await prepareBrief(req.params.project_id, req)); } catch (error) { next(error); } });
   app.put("/api/projects/:project_id/story/selection", async (req, res, next) => { try {
@@ -438,6 +488,14 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
     }
     metadata = applyTitleDirective(metadata, parseEditorialDirectives(initial.manual_notes));
     const project = await checkCurrent(initial, pack.version);
+    storePackage(project, pack, hook, seconds, narrative, { provider: response.provider, model: response.model, metadata, publishing,
+      verification: { provider: verified.provider, model: verified.model, issues: review.issues, automatic_revision: automaticRevision, editor_approved: false } });
+    deps.saveProject(project); return deps.publicProject(project);
+  };
+  /** Turns a validated narrative into the project package (visual beats, claims, publishing copy). */
+  const storePackage = (project: any, pack: EvidencePack, hook: any, seconds: number, narrative: any,
+    origin: { provider: string; model: string; metadata: any; publishing: any; verification: any }) => {
+    const { metadata, publishing } = origin;
     let cursor = 0; const total = narrative.script.split(/\s+/).length;
     const beats = narrative.beats.map((b: any, i: number) => {
       const start = cursor / total * seconds; cursor += b.excerpt.split(/\s+/).length;
@@ -462,17 +520,69 @@ export function registerNarrativeApi(app: Express, deps: Dependencies) {
       claims_used: distinct([...claims.map(c => c.text), ...quotes.map(q => q.quote)]),
       claim_sources: claimSources,
       claims_to_verify: distinct([...claims.filter(c => !["supported", "reviewed"].includes(c.state)).map(c => c.text),
-        ...quotes.map(q => `Check against ${q.source?.title || "its source"}: “${q.quote}”`), ...review.issues.map(i => i.reason)]),
+        ...quotes.map(q => `Check against ${q.source?.title || "its source"}: “${q.quote}”`), ...origin.verification.issues.map((i: VerificationIssue) => i.reason)]),
       music: { mood: "Optional restrained documentary bed", search_terms: [], libraries: [] },
-      provider: response.provider, model: response.model, status: "draft_needs_editor_approval", source_review_required: true, sources_reviewed: false,
+      provider: origin.provider, model: origin.model, status: "draft_needs_editor_approval", source_review_required: true, sources_reviewed: false,
       story: { brief_id: project.story.brief_id, hook_id: hook.id, evidence_version: pack.version, narrative_beats: narrative.beats, publishing,
-        verification: { provider: verified.provider, model: verified.model, issues: review.issues, automatic_revision: automaticRevision, editor_approved: false } } };
+        verification: origin.verification } };
     if (project.package) project.package_history = [...(project.package_history || []), { package: project.package, saved_at: new Date().toISOString() }].slice(-12);
     project.package = deps.finalizePackage(project, raw); invalidate(project, "captions");
     project.creative_source_beats = project.package.visual_beats; project.editorial_source_beats = project.package.visual_beats;
     project.editorial_timeline = null; project.editing_report = null;
-    deps.saveProject(project); return deps.publicProject(project);
   };
   app.post("/api/projects/:project_id/story/script", async (req, res, next) => { try { res.json(await createScript(req.params.project_id, req)); } catch (error) { next(error); } });
+
+  // Editor-written story: the editor (or an operating agent) writes the brief and the narration;
+  // the same validators as the AI flow decide, so no AI provider is needed and nothing bypasses them.
+  // ?dry_run=1 (or "dry_run": true) only reports. A refused text answers 422 with every issue.
+  const dryRun = (req: any) => req.query?.dry_run === "1" || req.query?.dry_run === "true" || req.body?.dry_run === true;
+  const editorBody = (body: any, keys: string[]) => {
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw inputError("Send a JSON object.");
+    const unknown = Object.keys(body).filter(key => ![...keys, "dry_run"].includes(key));
+    if (unknown.length) throw inputError(`Unknown fields: ${unknown.join(", ")}. Expected ${keys.join(", ")}.`);
+    return body;
+  };
+  const refuse = (res: any, what: string, report: any) => res.status(422).json({ detail: `The ${what} was not saved: ${report.issues.length} issue${report.issues.length === 1 ? "" : "s"}. ${report.issues.join(" ")}`, ...report, saved: false });
+  app.put("/api/projects/:project_id/story/brief", async (req, res, next) => { try {
+    const body = editorBody(req.body, ["brief", "selected_hook_id"]);
+    const initial = deps.loadProject(req.params.project_id); const pack = await packFor(initial);
+    if (!pack.image_available || !pack.regions.some(r => r.box) || !usableClaims(pack).length) throw inputError("Analyze the artwork and attach visual observations or reviewed evidence before writing hooks.");
+    const report: any = { ...briefChecks(initial, pack)(body.brief), evidence_version: pack.version };
+    const selected = body.selected_hook_id ?? undefined;
+    if (selected !== undefined && !(Array.isArray(body.brief?.hooks) && body.brief.hooks.some((h: any) => h?.id === selected))) report.issues.push("selected_hook_id must name one of the three hooks.");
+    if (report.issues.length) return dryRun(req) ? res.json({ ...report, saved: false }) : refuse(res, "brief", report);
+    if (dryRun(req)) return res.json({ ...report, saved: false });
+    const project = await checkCurrent(initial, pack.version);
+    storeBrief(project, body.brief, pack, { provider: "editor", model: "editor", selectedHookId: selected });
+    deps.saveProject(project); res.json({ ...report, saved: true, project: deps.publicProject(project) });
+  } catch (error) { next(error); } });
+
+  app.put("/api/projects/:project_id/story/script", async (req, res, next) => { try {
+    const body = editorBody(req.body, ["title", "script", "beats", "metadata"]);
+    const initial = deps.loadProject(req.params.project_id); const pack = await packFor(initial);
+    if (pack.version !== initial.story?.evidence_version || briefIssues(initial.story?.brief, pack, { strict: false }).length) throw inputError("Save a current brief first (PUT story/brief).", 409);
+    const hook = initial.story.brief.hooks.find((h: any) => h.id === initial.story.selected_hook_id);
+    if (!hook) throw inputError("Select a hook before writing the narration.");
+    const seconds = Math.max(30, Math.min(90, Number(initial.requested_seconds) || 60));
+    const beats = Array.isArray(body.beats) ? body.beats : [];
+    // The script is the beats read in order unless the editor sends it whole.
+    const narrative = { title: body.title, script: typeof body.script === "string" ? body.script : beats.map((b: any) => String(b?.excerpt ?? "")).join(" "), beats };
+    const checks = { allowCallToAction: notesAllowCallToAction(initial.manual_notes), artist: initial.artist, title: initial.artwork_title,
+      directives: parseEditorialDirectives(initial.manual_notes), sources: directiveSources(pack) };
+    const copyContext = { artist: initial.artist, artwork_title: initial.artwork_title };
+    const issues = [...narrativeIssues(narrative, pack, hook, seconds, checks),
+      ...(body.metadata !== undefined ? publishingIssues(body.metadata, copyContext).map(issue => `metadata: ${issue}`) : [])];
+    const report = { issues: [...new Set(issues)], preferences: narrationPreferences(narrative.script, checks),
+      ...scriptReport(narrative, initial, seconds), evidence_version: pack.version };
+    if (report.issues.length) return dryRun(req) ? res.json({ ...report, saved: false }) : refuse(res, "narration", report);
+    if (dryRun(req)) return res.json({ ...report, saved: false });
+    const publishing = body.metadata !== undefined ? { status: "editor" } : { status: "provisional", note: "Publishing copy was not supplied. Use Suggest new publishing copy or PUT metadata before publishing." };
+    const metadata = applyTitleDirective(body.metadata !== undefined ? normalizePublishingCopy(body.metadata) : provisionalPublishing(initial, narrative), checks.directives);
+    const project = await checkCurrent(initial, pack.version);
+    storePackage(project, pack, hook, seconds, narrative, { provider: "editor", model: "editor", metadata, publishing,
+      // No automatic fact check ran: the editor wrote the text against the same evidence and validators.
+      verification: { provider: "editor", model: "editor", issues: [], automatic_revision: null, editor_approved: false, editor_written: true } });
+    deps.saveProject(project); res.json({ ...report, saved: true, project: deps.publicProject(project) });
+  } catch (error) { next(error); } });
   return { prepareBrief, createScript };
 }

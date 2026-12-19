@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alignNarrativeCamera, DETAIL_COVERS_SUBJECT, passageCuts } from "../narrative-camera.js";
+import { alignNarrativeCamera, challengeSearchFraming, CHALLENGE_MIN_SEARCH_SECONDS, DETAIL_COVERS_SUBJECT, passageCuts } from "../narrative-camera.js";
 import { fullViewShare } from "../camera-director.js";
 import { boxShareInside } from "../region-matching.js";
 
@@ -195,4 +195,39 @@ test("the chosen pacing changes how often the camera moves", () => {
   const count = (pacing: string) => alignNarrativeCamera(story.beats, story.words, regions, story.duration, "vertical", pacing).length;
   assert.ok(count("detailed") > count("calm"));
   assert.equal(count("unknown"), count("detailed"), "an unknown pacing uses the default");
+});
+
+test("a Spot it challenge holds a search frame with the target off centre, then the next passage gives the answer", () => {
+  // The Census at Bethlehem: Mary on the donkey, lower right of centre, in an 11952 x 8282 painting.
+  const share = fullViewShare({ width: 11952, height: 8282 }, "vertical")!;
+  const mary = { id: "mary", label: "Mary on the donkey", x: .56, y: .71, width: .13, height: .21, anchor_x: .632, anchor_y: .76,
+    safe_zoom_vertical: 2.34, recommended_zoom_vertical: 2.34 };
+  // A quarter of the frame towards the centre, held back so the target stays 10% of the frame inside.
+  assert.deepEqual(challengeSearchFraming(mary, share), { x: .5341, y: .5, zoom: 1 });
+  // At the painting's edge the frame stops at the edge, half its width from it.
+  assert.deepEqual(challengeSearchFraming({ ...mary, x: .02, width: .06 }, share), { x: .1949, y: .5, zoom: 1 });
+  // A target wider than the frame is centred on itself; without the format's view, the anchor is used.
+  assert.deepEqual(challengeSearchFraming({ ...mary, x: .1, width: .5 }, share), { x: .35, y: .5, zoom: 1 });
+  assert.deepEqual(challengeSearchFraming(mary, null), { x: .632, y: .76, zoom: 1 });
+  assert.equal(CHALLENGE_MIN_SEARCH_SECONDS, 2);
+
+  const scene = [regions[0], mary];
+  const told = timeline([
+    { role: "hook", region_id: "mary", text: "Mary and Joseph are somewhere in this crowd. Find them." },
+    { role: "reward", region_id: "mary", text: "Look at the bottom right. She rides the donkey, wrapped in blue, and nobody turns." },
+    { role: "payoff", region_id: "mary", text: "She is the reason for the whole story, and the crowd walks past her." },
+  ]);
+  const shots = alignNarrativeCamera(told.beats, told.words, scene, told.duration, "vertical", "detailed", share, { challenge: true });
+  const [search, answer] = shots;
+  assert.equal(search.challenge, "search"); assert.equal(search.narrative_role, "hook");
+  assert.deepEqual([search.start_seconds, search.zoom, search.x, search.edit_instruction], [0, 1, .5341, "ambient_drift"]);
+  assert.equal(search.end_seconds, told.words[10].start, "the search lasts the whole hook");
+  assert.equal(answer.narrative_role, "reward"); assert.equal(answer.region_id, "mary");
+  assert.ok(answer.zoom > 2 && answer.x === .632, "the answer moves in on the target");
+  assert.equal(shots.filter(shot => shot.challenge).length, 1);
+  // Without the challenge, or with a hook too short to search, the hook opens on its subject as before.
+  const plain = alignNarrativeCamera(told.beats, told.words, scene, told.duration, "vertical", "detailed", share);
+  assert.ok(plain[0].zoom > 2 && !plain[0].challenge);
+  const quick = timeline([{ role: "hook", region_id: "mary", text: "Find Mary." }, ...told.beats.slice(1).map(beat => ({ role: beat.role, region_id: beat.region_id, text: beat.excerpt }))]);
+  assert.ok(!alignNarrativeCamera(quick.beats, quick.words, scene, quick.duration, "vertical", "detailed", share, { challenge: true })[0].challenge);
 });

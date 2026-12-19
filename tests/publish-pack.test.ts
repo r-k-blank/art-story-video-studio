@@ -6,7 +6,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { coverTextIssues, crc32, defaultCoverText, keywordCoherence, packSlug, platformCopy, publishChecklist, renderKey, writeZip } from "../publish-pack.js";
+import { coverTextIssues, crc32, defaultCoverText, keywordCoherence, packSlug, pinnedComment, platformCopy, publishChecklist, renderKey, writeZip } from "../publish-pack.js";
 import { registerPublishApi } from "../publish-api.js";
 import { loopLine, retentionLint } from "../retention-lint.js";
 import { fingerprint } from "../studio-core.js";
@@ -123,6 +123,19 @@ test("the ZIP writer stores files with valid CRCs and builds the manifest from t
     await assert.rejects(writeZip(path.join(root, "bad.zip"), [{ name: "../escape.txt", data: Buffer.from("x") }]), /Invalid pack entry/);
     await assert.rejects(writeZip(path.join(root, "bad.zip"), [{ name: "a.txt", data: Buffer.from("x") }, { name: "a.txt", data: Buffer.from("y") }]), /Invalid pack entry/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Spot it challenge gets a pinned comment derived from its hook, every other project none", () => {
+  const project: any = { story_format: { mode: "fixed", format_id: "spot_it" },
+    story: { brief: { hooks: [{ id: "h1", family: "viewer_challenge", text: "Find the only fox these hunters caught. It is there.", opening_region_id: "region-9" },
+      { id: "h2", family: "detail_reveal", text: "Look at the snow.", opening_region_id: "region-15" }] } },
+    package: { story: { hook_id: "h1" } }, analysis: { result: { regions: [{ id: "region-9", label: "Fox on the first hunter's back" }] } } };
+  assert.equal(pinnedComment(project), "How fast did you find the only fox these hunters caught? Reply with your time in seconds.");
+  project.story.brief.hooks[0].text = "Somewhere here, one man is banging his head against a wall.";
+  assert.equal(pinnedComment(project), "How fast did you spot the fox on the first hunter's back? Reply with your time in seconds.");
+  assert.equal(pinnedComment({ ...project, package: { story: { hook_id: "h2" } } }), null, "not a challenge");
+  assert.equal(pinnedComment({ ...project, story_format: { mode: "off" } }), null, "not the Spot it format");
+  assert.equal(pinnedComment({}), null);
 });
 
 test("in a loop, the closing line should point back to the opening subject", () => {

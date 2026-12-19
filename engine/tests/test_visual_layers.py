@@ -13,7 +13,8 @@ from art_engine.camera_renderer import build_camera_path, camera_frame_drawer, r
 from art_engine.visual_layers import (ACCENT_BGR, INDICATOR_SPACING_SECONDS, LOUPE_MAX_SCALE, OPENING_CLEAR_SECONDS, SPLIT_MIN_SECONDS, SPLIT_PUSH,
                                       VisualLayerPainter, _Camera, _box_overlap, _compared_pair, _inside_share, _label_heads, _spoken_word,
                                       indicator_envelope, label_box, label_names_region, label_tokens_supported, loupe_geometry,
-                                      panel_zoom_limit, plan_visual_layers, polyline_prefix, ring_geometry, split_state)
+                                      panel_zoom_limit, plan_visual_layers, polyline_prefix, ring_geometry, split_state,
+                                      timer_geometry, timer_state)
 
 REGIONS = [
     {"id": "region-1", "label": "door on the left", "x": .04, "y": .25, "width": .16, "height": .5, "anchor_x": .12, "anchor_y": .5, "kind": "object"},
@@ -200,6 +201,53 @@ class NarrationQualityTests(unittest.TestCase):
         self.assertTrue(result["indicators"], result["rejected"])
         self.assertGreaterEqual(min(item["start_seconds"] for item in result["indicators"]), OPENING_CLEAR_SECONDS)
 
+    def test_a_challenge_search_window_never_shows_the_answer(self):
+        # "Look at the small dog" would ring the dog at once; during a Spot it search it must wait.
+        text = "Find the small dog in this room before I do. Look at the small dog under the table. The room waits for her."
+        options = dict(words=words(text, .05, .42), modes={"indicators": "auto", "split_screen": "off"}, headline=None,
+                       beats=[{"start_seconds": 0, "end_seconds": 30, "x": .67, "y": .75, "zoom": 1.0, "edit_instruction": "ambient_drift"}])
+        free = plan_visual_layers(document(**options))
+        self.assertEqual([(item["region_id"], item["start_seconds"]) for item in free["indicators"]][:1], [("region-3", 1.0)])
+        searched = plan_visual_layers(document(**options, challenge=[[0, 4.2]]))
+        self.assertTrue(all(item["start_seconds"] >= 4.2 for item in searched["indicators"]), searched["indicators"])
+        self.assertTrue(any("still searching" in item["reason"] for item in searched["rejected"]), searched["rejected"])
+        # The answer's own cue, after the window, still gets its ring.
+        self.assertEqual([item["region_id"] for item in searched["indicators"]], ["region-3"])
+
+    def test_a_challenge_gets_a_search_timer_under_the_headline(self):
+        text = "Find the small dog in this room before I do. Look at the small dog under the table. The room waits for her."
+        options = dict(words=words(text, .05, .42), modes={"indicators": "auto", "split_screen": "off"},
+                       beats=[{"start_seconds": 0, "end_seconds": 30, "x": .67, "y": .75, "zoom": 1.0, "edit_instruction": "ambient_drift"}])
+        self.assertEqual(plan_visual_layers(document(**options))["timers"], [], "no challenge, no timer")
+        timed = plan_visual_layers(document(**options, challenge=[[0, 4.2]]))
+        # The opening frame stays clean, and the bar sits under the headline (bottom .26).
+        self.assertEqual([(t["start_seconds"], t["end_seconds"], t["top"]) for t in timed["timers"]], [(1.0, 4.2, .26)])
+        self.assertTrue(timed["timers"][0]["id"].startswith("timer-"))
+        untitled = plan_visual_layers(document(**options, headline=None, challenge=[[0, 4.2]]))
+        self.assertEqual(untitled["timers"][0]["top"], .15, "without a headline it sits at the safe top")
+        short = plan_visual_layers(document(**options, challenge=[[0, 2.2]]))
+        self.assertEqual(short["timers"], [])
+        self.assertTrue(any(item["kind"] == "timer" for item in short["rejected"]))
+        off = plan_visual_layers(document(**{**options, "modes": {"indicators": "off", "split_screen": "off"}}, challenge=[[0, 4.2]]))
+        self.assertEqual(off["timers"], [])
+
+    def test_timer_state_and_geometry_match_the_preview(self):
+        # Same literals as tests/visual-layers.test.ts.
+        timer = {"start_seconds": 1.0, "end_seconds": 3.0}
+        self.assertIsNone(timer_state(timer, .99))
+        self.assertIsNone(timer_state(timer, 3.0))
+        early = timer_state(timer, 1.1)
+        self.assertAlmostEqual(early["remaining"], .95)
+        self.assertAlmostEqual(early["alpha"], .5)
+        self.assertAlmostEqual(timer_state(timer, 2.0)["remaining"], .5)
+        self.assertEqual(timer_state(timer, 2.0)["alpha"], 1.0)
+        bar = timer_geometry(1080, 1920, .26)
+        self.assertEqual(bar["thickness"], 10)
+        self.assertAlmostEqual(bar["x0"], 242.6)
+        self.assertAlmostEqual(bar["x1"], 837.4)
+        self.assertAlmostEqual(bar["y"], 504.2)
+
+
 class DrawingTests(unittest.TestCase):
     def setUp(self):
         self.image = painting()
@@ -220,6 +268,30 @@ class DrawingTests(unittest.TestCase):
             original, painted = self.frame(time)
             self.assertTrue(np.array_equal(original, painted))
 
+    def test_the_lantern_darkens_outside_the_ring_and_leaves_the_subject_lit(self):
+        from art_engine.visual_layers import DIM_FEATHER, DIM_STRENGTH, _rect_in_frame, dim_amount
+        # The same literals as tests/visual-layers.test.ts (DIM_STYLE, dimAmount).
+        self.assertEqual((DIM_STRENGTH, DIM_FEATHER), (.55, .6))
+        for distance, expected in ((.5, 0), (1, 0), (1.15, .15625), (1.3, .5), (1.6, 1), (3, 1)):
+            self.assertAlmostEqual(float(dim_amount(distance)), expected)
+        ring = self.result["indicators"][0]
+        time = ring["start_seconds"] + 1.0
+        lantern = VisualLayerPainter(self.image, {**self.prepared, "visual_dim": .55}, 1080, 1920)
+        frame, matrix, _ = self.draw(*map(float, self.path[int(time * 30)]))
+        plain, lit = self.painter.apply(frame, matrix, time), lantern.apply(frame, matrix, time)
+        x, y, w, h = _rect_in_frame(REGIONS[4], matrix, 2400, 1800)
+        inner = (slice(int(y + h * .4), int(y + h * .6)), slice(int(x + w * .4), int(x + w * .6)))
+        self.assertTrue(np.array_equal(lit[inner], plain[inner]), "the subject stays as bright as without the lantern")
+        geometry = ring_geometry((x, y, w, h), 1080)
+        far = (int(min(1919, geometry["cy"] + geometry["ry"] * 2.2)), int(min(1079, geometry["cx"] + geometry["rx"] * 2.2)))
+        if geometry["cy"] + geometry["ry"] * 2.2 > 1919:
+            far = (int(max(0, geometry["cy"] - geometry["ry"] * 2.2)), far[1])
+        envelope = indicator_envelope(ring, time)
+        expected = np.rint(plain[far].astype(np.float32) * (1 - .55 * envelope["alpha"]))
+        self.assertTrue(np.all(np.abs(lit[far].astype(int) - expected) <= 1), (lit[far], expected))
+        self.assertFalse(VisualLayerPainter(self.image, {**self.prepared, "visual_indicators": [], "visual_splits": [], "visual_dim": .55}, 1080, 1920),
+                         "the lantern alone draws nothing")
+
     def test_the_ring_is_drawn_in_the_accent_colour_around_the_subject(self):
         ring = self.result["indicators"][0]
         time = ring["start_seconds"] + 1.0
@@ -234,6 +306,23 @@ class DrawingTests(unittest.TestCase):
         x, y, w, h = _rect_in_frame(REGIONS[4], matrix, 2400, 1800)
         inner = changed[int(y + h * .3):int(y + h * .7), int(x + w * .3):int(x + w * .7)]
         self.assertFalse(inner.any(), "the subject itself is never covered")
+
+    def test_the_search_timer_drains_in_the_accent_colour(self):
+        timer = {"id": "timer-0123456789ab", "start_seconds": 1.0, "end_seconds": 3.0, "top": .26}
+        painter = VisualLayerPainter(self.image, {**self.prepared, "visual_indicators": [], "visual_splits": [], "visual_timers": [timer]}, 1080, 1920)
+        self.assertTrue(painter)
+        def accent_columns(time):
+            frame, matrix, _ = self.draw(*map(float, self.path[int(time * 30)]))
+            painted = painter.apply(frame, matrix, time)
+            band = painted[500:509]
+            accent = np.all(np.abs(band.astype(int) - np.array(ACCENT_BGR)) <= 30, axis=2).any(axis=0)
+            return np.flatnonzero(accent)
+        full, half = accent_columns(1.25), accent_columns(2.0)
+        # 87.5% of the time left: the bar ends at 242.6 + 594.8 * .875 plus its round cap.
+        self.assertLess(abs(int(full.min()) - 238), 8)
+        self.assertLess(abs(int(full.max()) - 768), 8)
+        self.assertLess(abs(int(half.max()) - 540), 12, "half the time left, half the bar")
+        self.assertEqual(accent_columns(3.5).size, 0)
 
     def test_split_halves_show_their_regions_and_slide_in(self):
         split = self.result["splits"][0]
